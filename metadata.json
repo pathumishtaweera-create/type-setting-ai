@@ -1,0 +1,6 @@
+{
+  "name": "Sinhala Handwriting Recognition & Transcription Viewer",
+  "description": "Interactive viewer and transcriber for handwritten Sinhala documents with side-by-side comparison, zoom, search, and text export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
