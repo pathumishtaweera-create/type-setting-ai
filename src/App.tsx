@@ -21,7 +21,9 @@ import {
   ArrowRight,
   Info,
   Keyboard,
-  Trash2
+  Trash2,
+  Wifi,
+  Clock
 } from 'lucide-react';
 import { Document, Paragraph, TextRun, Packer, HeadingLevel } from 'docx';
 import { SinhalaKeyboard } from './components/SinhalaKeyboard';
@@ -46,6 +48,18 @@ export interface DocumentItem {
   date: string;
   author: string;
   isUploaded?: boolean;
+}
+
+export interface GeminiTestResult {
+  success: boolean;
+  apiKeyConfigured: boolean;
+  apiKeyValid?: boolean | null;
+  googleApiReachable: boolean;
+  httpStatus?: number;
+  errorCategory?: string;
+  model: string;
+  message: string;
+  durationMs: number;
 }
 
 const INITIAL_DOCUMENTS: DocumentItem[] = [
@@ -388,6 +402,10 @@ export default function App() {
   const [correctionInputs, setCorrectionInputs] = useState<Record<string, string>>({});
   const [focusedUnclearId, setFocusedUnclearId] = useState<string | null>(null);
 
+  // Gemini API Connection Test state
+  const [isTestingGemini, setIsTestingGemini] = useState(false);
+  const [geminiTestResult, setGeminiTestResult] = useState<GeminiTestResult | null>(null);
+
   // Sync state on document switch
   React.useEffect(() => {
     setEditableText(currentDoc?.transcription || '');
@@ -566,6 +584,65 @@ export default function App() {
 
   const handleSpaceAtCursor = () => handleInsertCharAtCursor(' ');
   const handleEnterAtCursor = () => handleInsertCharAtCursor('\n');
+
+  // Independent Gemini API Connection Test
+  const handleTestGeminiConnection = async () => {
+    setIsTestingGemini(true);
+    setGeminiTestResult(null);
+    const startedAt = performance.now();
+
+    try {
+      const response = await fetch('/api/gemini-test', {
+        method: 'GET',
+        headers: { Accept: 'application/json' }
+      });
+
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      const rawText = await response.text();
+      let data: Partial<GeminiTestResult> = {};
+
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = { message: rawText };
+        }
+      }
+
+      setGeminiTestResult({
+        success: Boolean(data.success && response.ok),
+        apiKeyConfigured: data.apiKeyConfigured ?? response.status !== 503,
+        apiKeyValid: data.apiKeyValid ?? null,
+        googleApiReachable: data.googleApiReachable ?? false,
+        httpStatus: data.httpStatus ?? response.status,
+        errorCategory: data.errorCategory,
+        model: data.model || 'gemini-3.1-flash-lite',
+        message:
+          data.message ||
+          (response.ok
+            ? 'Gemini API connection successful.'
+            : `Connection test failed with HTTP ${response.status}.`),
+        durationMs: typeof data.durationMs === 'number' ? data.durationMs : elapsedMs
+      });
+    } catch (err: unknown) {
+      const elapsedMs = Math.round(performance.now() - startedAt);
+      setGeminiTestResult({
+        success: false,
+        apiKeyConfigured: false,
+        apiKeyValid: null,
+        googleApiReachable: false,
+        errorCategory: 'CLIENT_NETWORK_ERROR',
+        model: 'gemini-3.1-flash-lite',
+        message:
+          err instanceof Error
+            ? `Failed to reach backend endpoint (/api/gemini-test): ${err.message}`
+            : 'Failed to reach backend endpoint (/api/gemini-test).',
+        durationMs: elapsedMs
+      });
+    } finally {
+      setIsTestingGemini(false);
+    }
+  };
 
   // Compress/resize oversized images client-side so Vercel serverless 4.5MB payload limit is never exceeded
   const optimizeImageForApi = (
@@ -1455,6 +1532,87 @@ export default function App() {
         </section>
       </main>
       )}
+
+      {/* Separate Diagnostic Section: Gemini API Connection Test */}
+      <section className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-6">
+        <div className="bg-white rounded-xl border border-stone-200 shadow-xs p-4 sm:p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-stone-100 border border-stone-200 flex items-center justify-center shrink-0">
+                <Wifi className="w-4 h-4 text-stone-700" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-stone-900">Gemini API Connection</h2>
+                <p className="text-xs text-stone-500">
+                  Independently verify that your server API key is valid and Google Gemini servers are reachable.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleTestGeminiConnection}
+              disabled={isTestingGemini}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white transition-colors shadow-xs disabled:opacity-50 shrink-0"
+            >
+              {isTestingGemini ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Testing Connection...</span>
+                </>
+              ) : (
+                <>
+                  <Wifi className="w-3.5 h-3.5" />
+                  <span>Test Gemini Connection</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {geminiTestResult && (
+            <div
+              className={`mt-4 p-3.5 rounded-lg border text-xs ${
+                geminiTestResult.success
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                  : 'bg-red-50 border-red-200 text-red-900'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                {geminiTestResult.success ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                )}
+                <div className="flex-1 space-y-1.5">
+                  <p className="font-semibold">{geminiTestResult.message}</p>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] opacity-90">
+                    <span>
+                      <strong>Model:</strong> {geminiTestResult.model}
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" />
+                      <strong>Time taken:</strong> {geminiTestResult.durationMs} ms
+                    </span>
+                    <span>
+                      <strong>API Key Configured:</strong> {geminiTestResult.apiKeyConfigured ? 'Yes' : 'No'}
+                    </span>
+                    <span>
+                      <strong>Google API Reachable:</strong> {geminiTestResult.googleApiReachable ? 'Yes' : 'No'}
+                    </span>
+                    {!geminiTestResult.success && geminiTestResult.errorCategory && (
+                      <span>
+                        <strong>Error Category:</strong> {geminiTestResult.errorCategory}
+                        {geminiTestResult.httpStatus ? ` (HTTP ${geminiTestResult.httpStatus})` : ''}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

@@ -6,6 +6,9 @@
   "functions": {
     "api/recognize.ts": {
       "maxDuration": 60
+    },
+    "api/gemini-test.ts": {
+      "maxDuration": 30
     }
   }
 }

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import recognizeHandler from './api/recognize.ts';
 import statusHandler from './api/status.ts';
+import geminiTestHandler from './api/gemini-test.ts';
 
 dotenv.config();
 
@@ -21,6 +22,7 @@ async function startServer() {
   // Local dev Express wrappers delegating to the Vercel serverless handlers
   app.post('/api/recognize', (req, res) => recognizeHandler(req, res));
   app.get('/api/status', (req, res) => statusHandler(req, res));
+  app.get('/api/gemini-test', (req, res) => geminiTestHandler(req, res));
 
   // Dev server with Vite middleware or production static serving
   if (process.env.NODE_ENV !== 'production') {
