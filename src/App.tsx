@@ -52,7 +52,7 @@ const INITIAL_DOCUMENTS: DocumentItem[] = [
   {
     id: 'doc-6',
     title: 'ජීව විද්‍යාව - ප්‍රවේණිය (ජාන, ඇලීල, දෘශ්‍යරූපය සහ ප්‍රවේණිරූපය)',
-    imagePath: '/public/assets/aistudio/image_b6ad623e.png',
+    imagePath: '/assets/aistudio/image_b6ad623e.png',
     transcription: `ප්‍රවේණිය
 ✳ ජානවල වාහක - වර්ණදේහ
 
@@ -121,7 +121,7 @@ T ඇලීලය  |  t ඇලීලය
   {
     id: 'doc-5',
     title: 'ජීව විද්‍යාව Unit 02 - සෛල චක්‍රය හා සෛල විභාජන ක්‍රියාවලිය',
-    imagePath: '/public/assets/aistudio/image_4f3c83c4.png',
+    imagePath: '/assets/aistudio/image_4f3c83c4.png',
     transcription: `Unit 02
 ❇ සෛල චක්‍රය හා සෛල විභාජන ක්‍රියාවලිය.
 
@@ -193,7 +193,7 @@ G0 අවස්ථා සෛල,
   {
     id: 'doc-4',
     title: 'බැද්දේගම නවකතාව අනුවර්තනය - විමර්ශන සටහන',
-    imagePath: '/public/assets/aistudio/image_9023eec2.png',
+    imagePath: '/assets/aistudio/image_9023eec2.png',
     transcription: `බැද්දේගම නවකතාව අනුවර්තනයේදී යොදා ගෙන ඇති ____ සහ දුබලතා පිළිබඳ විමර්ශනයක් යොමු කරන්න.
 2020.05.23.
 
@@ -260,7 +260,7 @@ G0 අවස්ථා සෛල,
   {
     id: 'doc-3',
     title: 'හිතවත් නගා නන්දිනී වෙත ලියූ ලිපිය (COVID-19 සමය)',
-    imagePath: '/public/assets/aistudio/image_a94e5de1.png',
+    imagePath: '/assets/aistudio/image_a94e5de1.png',
     transcription: `හිතවත් නගා නන්දිනී ගරු මහත්මයාණෙනි,
 
 කොහෙන් කොහොම පටන් ගන්නද කියා සිතාගන්නට නොහැක. මෙම ලිපිය මගින් ඔබට ස්තුති පුද කරන්න ප්‍රමාණවත් නොවේ මුලින්ම කිව යුත්තේ, වචනයේ පරිසමාප්ත අර්ථයෙන්ම උදව් උපකාර කළ ගරු ඔබ වෙත අපගේ හෘදයාංගම ස්තුතිය දස දහස් වාරයක් පුද කරමු.
@@ -286,7 +286,7 @@ Thank you, Thank you very much mr naga.`,
   {
     id: 'doc-1',
     title: 'එක් දින ප්‍රතිකාර ඒකකයක් ඉදි කිරීම - බිල් සහතික කිරීම',
-    imagePath: '/public/assets/aistudio/image_523c49e0.png',
+    imagePath: '/assets/aistudio/image_523c49e0.png',
     transcription: `එක් දින ප්‍රතිකාර ඒකකයක් ඉදි කිරීම.
 
 සම්බන්ධව අධීක්ෂණ කමිටුව
@@ -318,7 +318,7 @@ Thank you, Thank you very much mr naga.`,
   {
     id: 'doc-2',
     title: 'විශ්‍රාම වැටුප් වවුචර් අංක 211000011 ඉල්ලීම',
-    imagePath: '/public/assets/aistudio/WhatsApp_Image_2026-11-26_at_18.05.43_b5573e21.jpeg',
+    imagePath: '/assets/aistudio/WhatsApp_Image_2026-11-26_at_18.05.43_b5573e21.jpeg',
     transcription: `ආර්. පී. නයනා කොමලී,
 රජබිම,
 සාලියපුර,
@@ -567,6 +567,46 @@ export default function App() {
   const handleSpaceAtCursor = () => handleInsertCharAtCursor(' ');
   const handleEnterAtCursor = () => handleInsertCharAtCursor('\n');
 
+  // Compress/resize oversized images client-side so Vercel serverless 4.5MB payload limit is never exceeded
+  const optimizeImageForApi = (
+    dataUrl: string,
+    originalMime: string
+  ): Promise<{ base64: string; mimeType: string }> => {
+    // Under ~2.8MB base64 (~2.1MB binary) is well within Vercel's 4.5MB limit
+    if (dataUrl.length <= 2_800_000) {
+      return Promise.resolve({ base64: dataUrl, mimeType: originalMime || 'image/png' });
+    }
+
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 2200;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = maxDim / Math.max(width, height);
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ base64: dataUrl, mimeType: originalMime || 'image/png' });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.88);
+        resolve({ base64: compressed, mimeType: 'image/jpeg' });
+      };
+      img.onerror = () => {
+        resolve({ base64: dataUrl, mimeType: originalMime || 'image/png' });
+      };
+      img.src = dataUrl;
+    });
+  };
+
   // Process Document with AI Recognition
   const handleProcessDocument = async () => {
     if (!selectedFile) return;
@@ -576,22 +616,52 @@ export default function App() {
     setApiError(null);
 
     try {
+      const { base64, mimeType } = await optimizeImageForApi(
+        selectedFile.base64,
+        selectedFile.file.type || 'image/png'
+      );
+
       const response = await fetch('/api/recognize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          imageBase64: selectedFile.base64,
-          mimeType: selectedFile.file.type || 'image/png'
+          imageBase64: base64,
+          mimeType
         })
       });
 
-      const data = await response.json();
+      const rawText = await response.text();
+      let data: {
+        error?: string;
+        message?: string;
+        title?: string;
+        transcription?: string;
+        unclearWords?: UnclearWordItem[];
+      } = {};
+
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          data = { message: rawText };
+        }
+      }
 
       if (!response.ok) {
         if (data.error === 'MISSING_API_KEY') {
-          setApiError('Gemini API යතුර සොයාගත නොහැකි විය. කරුණාකර Settings > Secrets තුළ GEMINI_API_KEY සකසන්න.');
+          setApiError(
+            'Gemini API යතුර සොයාගත නොහැකි විය. කරුණාකර Vercel Environment Variables (හෝ .env) තුළ GEMINI_API_KEY සකසන්න.'
+          );
+        } else if (response.status === 413) {
+          setApiError(
+            'රූප ගොනුව ඉතා විශාලය. කරුණාකර කුඩා ප්‍රමාණයේ ඡායාරූපයක් උඩුගත කරන්න. (Image too large for server limit)'
+          );
+        } else if (response.status === 504) {
+          setApiError(
+            'සේවාදායක කාලය ඉකුත් විය. කරුණාකර නැවත උත්සාහ කරන්න. (Server timeout)'
+          );
         } else {
-          setApiError(data.message || 'හඳුනාගැනීමේ දෝෂයක් සිදු විය.');
+          setApiError(data.message || `හඳුනාගැනීමේ දෝෂයක් සිදු විය (HTTP ${response.status}).`);
         }
         setIsProcessing(false);
         return;
