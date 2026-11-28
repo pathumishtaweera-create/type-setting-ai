@@ -1,4 +1,4 @@
-import React, { useState, useRef, useId } from 'react';
+import React, { useState, useRef, useId, useEffect } from 'react';
 import {
   Copy,
   Check,
@@ -23,10 +23,18 @@ import {
   Keyboard,
   Trash2,
   Wifi,
-  Clock
+  Clock,
+  ShieldCheck
 } from 'lucide-react';
 import { Document, Paragraph, TextRun, Packer, HeadingLevel } from 'docx';
 import { SinhalaKeyboard } from './components/SinhalaKeyboard';
+import {
+  loadLocalDocuments,
+  saveLocalDocuments,
+  clearAllLocalDocuments,
+  loadSelectedDocId,
+  saveSelectedDocId
+} from './utils/localStorageDb';
 
 export interface UnclearWordItem {
   id: string;
@@ -62,316 +70,10 @@ export interface GeminiTestResult {
   durationMs: number;
 }
 
-const INITIAL_DOCUMENTS: DocumentItem[] = [
-  {
-    id: 'doc-6',
-    title: 'ජීව විද්‍යාව - ප්‍රවේණිය (ජාන, ඇලීල, දෘශ්‍යරූපය සහ ප්‍රවේණිරූපය)',
-    imagePath: '/assets/aistudio/image_b6ad623e.png',
-    transcription: `ප්‍රවේණිය
-✳ ජානවල වාහක - වර්ණදේහ
-
-[ලක්ෂණ හා ගති ලක්ෂණ වගුව]:
--------------------------------------------------------------------------
-ලක්ෂණ                                       | ගති ලක්ෂණ
--------------------------------------------------------------------------
-✳ ගහනයක ඒකෛකයන් අතර                         | ✳ ආවේණිගත වියහැකි විවිධාකාර
-  දක්නට ලැබෙන විවිධාකාර                        |   ප්‍රභේදන
-  ආවේණික අංග ලක්ෂණ                            |
-1. හිසකෙස්වල වර්ණය ─────────────────────────>| ──> දුඹුරු හෝ කළු පැහැති හිසකෙස්
-2. ඇස්වල වර්ණය ─────────────────────────────>| ──> නිල්, දුඹුරු, කළු ඇස්
--------------------------------------------------------------------------
-
-දෘශ්‍යරූපය - ජීවියෙකුගේ නිරීක්ෂණය කළහැකි ගතිලක්ෂණ
-
-[ආවේණික සාධක - ජාන]:
-(නූතන ප්‍රවේණි විද්‍යාවේදී)
-ජානය - ජනකයාගෙන් ජනිතයාට ප්‍රවේණික තොරතුරු සම්ප්‍රේෂණය කරන මූලික ඒකකය.
-නිරූපණය කරනුයේ නිශ්චිත නියුක්ලියෝටයිඩ අනුපිළිවෙලකි.
-
-✳ ජානවල විකල්ප ස්වරූප - ඇලීල
-
-[සටහන]:
-සමජාත වර්ණදේහවල එකම තැන්වල පිහිටා ඇත.
-
-[වර්ණදේහ රූප සටහන]:
-- සමජාත වර්ණදේහ යුගලය (F සහ M)
-- පීතෘ හා මාතෘ වර්ණදේහවල එකම ස්ථානයේ ඇති ජාන / ඇලීල දැක්වීම.
-
-[ඇලීල සහ ප්‍රවේණිරූප]:
-T ඇලීලය  |  t ඇලීලය
-• TT } ____
-• Tt }
-• tt - ____
-
-[ප්‍රමුඛ හා නිලීන ඇලීල]:
-• විෂමයුග්මක අවස්ථාවේදී අනෙක් ඇලීලයේ බාහිරට ප්‍රකාශ වීම වලකමින් දෘශ්‍යරූපය තීරණය කරන ඇලීලය - ප්‍රමුඛ ඇලීලය
-• දෘශ්‍යරූපයට කිසිදු බලපෑමක් සිදු නොකරන ඇලීලය - නිලීන ඇලීලය
-
-[දෘශ්‍යරූපය තීරණය වීමට බලපාන සාධක]:
-දෘශ්‍යරූපය තීරණය වීමට,
-1. ප්‍රවේණිරූපය
-2. ජීවත්වන පරිසරය අතර අන්තර්ක්‍රියාව`,
-    unclearWords: [
-      {
-        id: 'u-bio-1',
-        wordSnippet: 'ක#කෙහි / කවකෙහි',
-        context: '• TT } ____ (ප්‍රවේණිරූපය ඉදිරියෙන්)',
-        lineNumber: 29,
-        pageNumber: 1,
-        note: 'TT සහ Tt ඉදිරියෙන් ඇති අත්අකුරු වචනය: "කවකෙහි" හෝ "කළුකෙහි" ලෙස පෙනේ. ප්‍රමුඛ ලක්ෂණය හඟවන පදයක් විය හැක.'
-      },
-      {
-        id: 'u-bio-2',
-        wordSnippet: 'ව#කෙහි / වචකෙහි',
-        context: '• tt - ____ (ප්‍රවේණිරූපය ඉදිරියෙන්)',
-        lineNumber: 31,
-        pageNumber: 1,
-        note: 'tt ඉදිරියෙන් ඇති අත්අකුරු: "වචකෙහි" හෝ "වර්ණකෙහි" ලෙස පෙනේ. නිලීන ලක්ෂණය හඟවන පදයක් විය හැක.'
-      }
-    ],
-    date: 'A/L Biology Notes',
-    author: 'ප්‍රවේණිය සටහන'
-  },
-  {
-    id: 'doc-5',
-    title: 'ජීව විද්‍යාව Unit 02 - සෛල චක්‍රය හා සෛල විභාජන ක්‍රියාවලිය',
-    imagePath: '/assets/aistudio/image_4f3c83c4.png',
-    transcription: `Unit 02
-❇ සෛල චක්‍රය හා සෛල විභාජන ක්‍රියාවලිය.
-
-සෛල චක්‍රය යනු,
-    එක් සෛල විභාජනයක අවසානයේ සිට ඊළඟ සෛල විභාජනයේ අවසානය තෙක් සෛලයක ජීවිත කාලය තුළ සිදුවන සිදුවීම් අනුපිළිවෙළයි.
-
-අනුනනය
-
-                            සෛල චක්‍රය
-                 ┌──────────────┴──────────────┐
-            අන්තර් කලාව                 අනුනන කලාව / M කලාව
-
-[රූප සටහන 1]:
-අන්තර් කලාව
-(G1 , S , G2)
-
-[රූප සටහන 2]:
-අන්තර් කලාවට පසු
-
-* G1 කලාව
-• සෛල වර්ධනයට මග පාදන ප්‍රෝටීන සංස්ලේෂණය
-• සෛල ඉන්ද්‍රයිකා නිපදවීම.
-• S කලාව සඳහා අවශ්‍ය ප්‍රෝටීන නිපදවීම.
-
-* S කලාව
-• DNA ප්‍රතිවලිත වීම
-• හිස්ටෝන ප්‍රෝටීන සංස්ලේෂණය
-• හිස්ටෝන ප්‍රෝටීන මත DNA එතී ක්‍රොමැටින් සෑදෙයි.
-
-* G2 කලාව
-• අනුනන කලාව සඳහා අවශ්‍ය ප්‍රෝටීන සංස්ලේෂණය
-
-[අතිරේක සටහන]:
-G0 අවස්ථා සෛල,
-1. ස්නායු සෛල
-2. පේශී සෛල
-
-[රූප සටහන]:
-ද්විත්ව වර්ණදේහයක ව්‍යුහය (ක්‍රොමැටිඩ සහ කේන්ද්‍රිකාව)`,
-    unclearWords: [
-      {
-        id: 'u-u2-1',
-        wordSnippet: 'විභාජනය [කපා හැර ඇත]',
-        context: 'සෛල චක්‍රය යනු (මුල් පෙළෙහි කපා හැර ඉහළින් ලියා ඇත)',
-        lineNumber: 4,
-        pageNumber: 1,
-        note: 'සෛල විභාජනය යන වචනය ලියා කපා හැර ඉහළින් "චක්‍රය" ලෙස නිවැරදි කර ඇත.'
-      },
-      {
-        id: 'u-u2-2',
-        wordSnippet: 'ඉන්ද්‍රයිකා',
-        context: '• සෛල ඉන්ද්‍රයිකා නිපදවීම.',
-        lineNumber: 19,
-        pageNumber: 1,
-        note: 'අත්අකුරින් "ඉන්ද්‍රයිකා" ලෙස ලියා ඇති අතර සම්මත ජීව විද්‍යා යෙදුම "ඉන්ද්‍රියිකා" වේ.'
-      },
-      {
-        id: 'u-u2-3',
-        wordSnippet: 'ප්‍රතිවලිත වීම',
-        context: '• DNA ප්‍රතිවලිත වීම',
-        lineNumber: 23,
-        pageNumber: 1,
-        note: 'අත්අකුරින් "ප්‍රතිවලිත වීම" ලෙස ලියා ඇති අතර සම්මත විද්‍යාත්මක පදය "ප්‍රතිවලනය වීම" (Replication) වේ.'
-      }
-    ],
-    date: 'A/L Biology Notes',
-    author: 'Unit 02 සටහන'
-  },
-  {
-    id: 'doc-4',
-    title: 'බැද්දේගම නවකතාව අනුවර්තනය - විමර්ශන සටහන',
-    imagePath: '/assets/aistudio/image_9023eec2.png',
-    transcription: `බැද්දේගම නවකතාව අනුවර්තනයේදී යොදා ගෙන ඇති ____ සහ දුබලතා පිළිබඳ විමර්ශනයක් යොමු කරන්න.
-2020.05.23.
-
-1908 දී දකුණු පළාතේ හම්බන්තොට දිස්ත්‍රික්කයේ ____ වශයෙන් මෙම ____ රචනා වීමට හේතු කළ ____ වූ ලෙනාඩ් වුල්ෆ් විසින් "Village in the jungle" කෘතිය රචනා කර ඇත. එය 1913 දී ප්‍රකාශයට පත් කර ඇති අතර එමගින් බැද්දේගම ගම්පියසේ ____ ජනතාවගේ දරිද්‍රතාවය, ____ බව හා පරිහානියට පත්වීම ආදිය පිළිබිඹු කරයි. එම කෘතිය සිංහලට අනුවර්තනය කළ ඒ. පී. ගුණරත්න මහතා විසින් එය 'බැද්දේගම' නමින් 1949 දී ප්‍රකාශයට පත් කරන ලදී.
-
-බැද්දේගම නවකතාව ඒ. පී. ගුණරත්නයන් විසින් අනුවර්තනය කිරීමේදී යොදා ගෙන ඇති ප්‍රබලතා සහ දුබලතා පිළිබඳ විමර්ශනයක් යොමු කරමු.
-
-" පැරට්ට! පැරට්ට!! කෝ මට පුතෙක්? කෝ මගේ තුවක්කුව උස්සාගෙන කැලේට යන්න පුතෙක්? කෝ මගේ හේන එළිකරව ගන්න පුතෙක්? ගෙදර තියාගෙන කන්ඩ දෙන්නට ගෑනුන්ව කරන්ඩයි දෑවැද්ද ලෑස්ති කරන්ඩයි තෝ මට පැරට්ටෝ බඳිනවද? නොදකින් තෝ..."
-
-අනුවර්තකයා විසින් බැද්දේගම අනුවර්තනයේදී යොදා ගෙන ඇති ____ ශෛලිය. "Village in the jungle" කෘතියේදී ලෙනාඩ් වුල්ෆ් විසින් රචිත ____ හානිකර නොවන ලෙස, ____ හානිකර නොවන ලෙස එහි ඇති භාව අර්ථවලට හා ____ අර්ථවලට හානිකර නොවන ලෙස ඒ. පී. ගුණරත්නයන් විසින් සාර්ථක ____ කර ඇත. ____ ප්‍රතිපද. ඉහත මුල් කෘතියේදී ලෙනාඩ් වුල්ෆ් විසින් මෙම ස්වභාවය දක්වන්නේ මෙසේය.`,
-    unclearWords: [
-      {
-        id: 'u-b-1',
-        wordSnippet: 'කාමා / භාෂා ශෛලිය',
-        context: 'බැද්දේගම නවකතාව අනුවර්තනයේදී යොදා ගෙන ඇති ____ සහ දුබලතා...',
-        lineNumber: 1,
-        pageNumber: 1,
-        note: 'අත්අකුරු "කාමා" ලෙස පෙනුණද සන්දර්භානුකූල නිවැරදි වචනය "භාෂා ශෛලිය" වේ.'
-      },
-      {
-        id: 'u-b-2',
-        wordSnippet: 'උදලිහැත / උපාධිධාරියෙක්',
-        context: 'හම්බන්තොට දිස්ත්‍රික්කයේ ____ වශයෙන් පත්ව...',
-        lineNumber: 4,
-        pageNumber: 1,
-        note: 'අක්ෂර බොඳවී ඇත. "උපාධිධාරියෙක්" යන්න වඩාත් ගැළපේ.'
-      },
-      {
-        id: 'u-b-3',
-        wordSnippet: 'කිර්ල් නලබාර්ගේකු / සිවිල් නිලධාරියෙක්',
-        context: 'සේවය කළ ____ වූ ලෙනාඩ් වුල්ෆ්...',
-        lineNumber: 4,
-        pageNumber: 1,
-        note: 'අත්අකුරු ඇදවී ඇති අතර ඉතිහාස සන්දර්භය අනුව "සිවිල් නිලධාරියෙක්" වේ.'
-      },
-      {
-        id: 'u-b-4',
-        wordSnippet: 'ඉසු / දිළිඳු',
-        context: 'බැද්දේගම ගම්පියසේ ____ ජනතාවගේ දරිද්‍රතාවය...',
-        lineNumber: 4,
-        pageNumber: 1,
-        note: 'අත්අකුරු "ඉසු" ලෙස පෙනේ. "දිළිඳු / පීඩිත" අර්ථය දැක්වීමට ලියා ඇත.'
-      },
-      {
-        id: 'u-b-5',
-        wordSnippet: 'පීඩිත බව / පරිහානියට',
-        context: 'දරිද්‍රතාවය, ____ බව හා පරිහානියට පත්වීම...',
-        lineNumber: 4,
-        pageNumber: 1,
-        note: 'අකුරු ගැලපීමේදී "පීඩිත බව" යන්න වඩාත් සුදුසුය.'
-      },
-      {
-        id: 'u-b-6',
-        wordSnippet: 'මූලික අදහසට හානියක්',
-        context: 'ලෙනාඩ් වුල්ෆ් විසින් රචිත ____ හානිකර නොවන ලෙස...',
-        lineNumber: 10,
-        pageNumber: 1,
-        note: 'වාක්‍යයේ "අදහසට හානියක් නොවන ලෙස" යන්න නියෝජනය වන පරිදි ලියා ඇත.'
-      }
-    ],
-    date: '2020.05.23',
-    author: 'විමර්ශන සටහන'
-  },
-  {
-    id: 'doc-3',
-    title: 'හිතවත් නගා නන්දිනී වෙත ලියූ ලිපිය (COVID-19 සමය)',
-    imagePath: '/assets/aistudio/image_a94e5de1.png',
-    transcription: `හිතවත් නගා නන්දිනී ගරු මහත්මයාණෙනි,
-
-කොහෙන් කොහොම පටන් ගන්නද කියා සිතාගන්නට නොහැක. මෙම ලිපිය මගින් ඔබට ස්තුති පුද කරන්න ප්‍රමාණවත් නොවේ මුලින්ම කිව යුත්තේ, වචනයේ පරිසමාප්ත අර්ථයෙන්ම උදව් උපකාර කළ ගරු ඔබ වෙත අපගේ හෘදයාංගම ස්තුතිය දස දහස් වාරයක් පුද කරමු.
-
-2011 වසරේ සිට මෑත කාලය දක්වා මේ රටේ අප මුහුණ දුන් නොයෙක් හැලහැපීම් දුෂ්කරතා අපහසුතා දුක්ඛ දෝමනස්ස බහුල කාල පරිච්ඡේදයක් විය. විටෙක කොරෝනා වසංගත හෝරාවකදී කලු කඩකාරයන් අතින් මුදල් අමාරුවට පත්වෙමින්,
-
-දුක්ඛිත මහත් අභිලාශයෙන් අපගේ අමාරු කාලයේදී අතරමැදියන්ට හසු නොවී, ජීවිතයේ වටිනාකම අහිමි වූ මොහොතක ඔබගේ මූල්‍යමය ආධාරයෙන් හඳුනා ගත් ඔබ කෙරෙහි අප තුළ තැබූ විශ්වාසය අකුරටම ඉටු කරමින් සාර්ථකම ප්‍රතිඵල අපහට ලබා දුන් නියම මහත්මයෙක් බවට නොබියව පවසම් කරමින්, අප දුෂ්කර ගමන මග අවසන් කර ගන්නට අපහට අත්වැලක් වූ ඉමහත් අභිමානයෙන් යුතුව කළගුණ පවසන්නෙමු. ඔබ කෙරෙහි ඔබ තුළ ඇති මහත් අභිමානයෙන් ඔබ අපහට ලබා දුන් නව බලාපොරොත්තු ඇති කරමින් මේ රට තුළ නැවත කොන්ද කෙලින් තබා අනාගතය ගැන සිහින දකින පුද්ගලයෙක් බවට පත් වෙනවා.
-
-Thank you, Thank you very much mr naga.`,
-    unclearWords: [
-      {
-        id: 'u-n-1',
-        wordSnippet: 'පවසම් කරමින්',
-        context: '...නියම මහත්මයෙක් බවට නොබියව ____ කරමින්...',
-        lineNumber: 7,
-        pageNumber: 1,
-        note: 'අත්අකුරු "ප්‍රකාශ කරමින්" හෝ "පවසමින්" යන්න ලේඛකයා "පවසම් කරමින්" ලෙස ලියා ඇත.'
-      }
-    ],
-    date: '2020-2024',
-    author: 'නගා නන්දිනී වෙත'
-  },
-  {
-    id: 'doc-1',
-    title: 'එක් දින ප්‍රතිකාර ඒකකයක් ඉදි කිරීම - බිල් සහතික කිරීම',
-    imagePath: '/assets/aistudio/image_523c49e0.png',
-    transcription: `එක් දින ප්‍රතිකාර ඒකකයක් ඉදි කිරීම.
-
-සම්බන්ධව අධීක්ෂණ කමිටුව
-ගම්පහ වික්‍රමආරච්චි ආයුර්වේද ශික්ෂණ රෝහල,
-නුවර පාර, යක්කල.
-2024.01.18.
-
-බිල් සහතික කිරීම.
-
-ගම්පහ වික්‍රමආරච්චි ආයුර්වේද ශික්ෂණ රෝහලේ එක් දින ප්‍රතිකාර ඒකකයේ මූලික ඉදිකිරීම් සඳහා 2024/03/01 දින ඉදිරිපත් කරන ලද ඉදිකිරීම් ද්‍රව්‍ය අප කමිටුවේ අධීක්ෂණය යටතේ භාරගත් බව මින් සහතික කරමු.
-
-කමිටු සාමාජික - රත්නපාල ප්‍රනාන්දු
-කමිටු සාමාජික - ජයලත් ඩී.ඩී.පී. පෙරේරා
-කමිටු සභාපති - ප්‍රාදේශීය සංවර්ධන කමිටු මූලිකාධාරක
-කමිටු ලේකම් - උදයසිරි ____`,
-    unclearWords: [
-      {
-        id: 'u-d1-1',
-        wordSnippet: 'උදයසිරි [වාසගම]',
-        context: 'කමිටු ලේකම් - උදයසිරි ____',
-        lineNumber: 13,
-        pageNumber: 1,
-        note: 'ලේකම්වරයාගේ වාසගම අත්සන මත යෙදී ඇති නිසා කියවීමට නොහැක.'
-      }
-    ],
-    date: '2024.01.18',
-    author: 'අධීක්ෂණ කමිටුව'
-  },
-  {
-    id: 'doc-2',
-    title: 'විශ්‍රාම වැටුප් වවුචර් අංක 211000011 ඉල්ලීම',
-    imagePath: '/assets/aistudio/WhatsApp_Image_2026-11-26_at_18.05.43_b5573e21.jpeg',
-    transcription: `ආර්. පී. නයනා කොමලී,
-රජබිම,
-සාලියපුර,
-අනුරාධපුර.
-2026/11/26
-
-ප්‍රාදේශීය ලේකම් තුමා,
-ප්‍රදේශීය ලේකම් කාර්යාලය
-____,
-අනුරාධපුර.
-
-ගරු ප්‍රාදේශීය ලේකම් තුමනි,
-
-2025, 2026 වර්ෂවල විශ්‍රාමිකයන්ට වැඩිකරන ලද වැටුප් විශ්‍රාම වවුචර් අංක 211000011 ට වැඩි නොවීම සම්බන්ධවයි.
-
-මා විශ්‍රාමික ගුරු මහත්මියකි. මාගේ ස්වාමි පුරුෂයා මියගොස් ඇති බැවින්, මාහට වැන්දඹු අනත්දරු විශ්‍රාම වේතනය ලැබෙන ඇත. 2025 වර්ෂයට වර්ථමාන රජය විසින්, විශ්‍රාමිකයන්ට මුදල් වැඩි කිරීමට සිදුකරන ලදී. එම වැඩි කරන ලද රුපියල් 2500/- මාගේ වැන්දඹු අනත්දරු වවුචර් අංකය වන 211000011 ට නොලැබුණි. එපමණක් නොව මෑතකදී රජය විසින් 2026/07/10 දිනට රජයේ විශ්‍රාමිකයන්ට වැඩි කල රුපියල් 2500/- මුදලද මෙතෙක් වවුචර් අංක 211000011ට නොලැබිණි.
-
-මා විශ්‍රාමික ගුරුවරියක්මි. මාගේ හැඳුනුම්පත් අංකය 655421114V වේ මා මේ පිලිබඳව විශ්‍රාම වවුචර් දෙපාර්තමේන්තුවෙන් විමසන ලදී. එම නිලධාරී මහතා මා හට කියා සිටියේ, (පසුගිය අගෝස්තු) කාර්යාලයෙන්, ප්‍රදේශීය ලේකම් තුමාට එවා ඇති බවත්, නමුත් මෙම අනුරාධපුර ප්‍රාදේශීය ලේකම් කාර්යාලයෙන් නැවත විශ්‍රාම වවුචර් දෙපාර්තමේන්තුවට එවා නොමැති බවත්ය. එබැවින් මාහට වැඩිවිය යුතු එම මුදල ලබාදීමට අවශ්‍ය කටයුතු සම්පාදනය කර දෙන මෙන් ඉතා කාරුණිකව ඉල්ලා සිටිමි.
-
-මීට,
-විශ්වාසී,`,
-    unclearWords: [
-      {
-        id: 'u-d2-1',
-        wordSnippet: 'පස්චිමපළාත',
-        context: 'ප්‍රදේශීය ලේකම් කාර්යාලය, ____, අනුරාධපුර.',
-        lineNumber: 9,
-        pageNumber: 1,
-        note: 'අත්අකුරින් "පස්චිමපළාත" ලෙස ලියා ඇති නමුදු අනුරාධපුරය අයත් වන්නේ උතුරු මැද පළාතටයි.'
-      }
-    ],
-    date: '2026/11/26',
-    author: 'ආර්. පී. නයනා කොමලී'
-  }
-];
-
 export default function App() {
-  const [documents, setDocuments] = useState<DocumentItem[]>(INITIAL_DOCUMENTS);
-  const [selectedDocId, setSelectedDocId] = useState<string>('doc-6');
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [selectedDocId, setSelectedDocId] = useState<string>('');
+  const [isStorageLoaded, setIsStorageLoaded] = useState<boolean>(false);
   const [copied, setCopied] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [rotation, setRotation] = useState(0);
@@ -394,11 +96,11 @@ export default function App() {
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Current document (safe if list is emptied)
+  // Current document (safe if list is empty)
   const currentDoc: DocumentItem | undefined =
     documents.find((d) => d.id === selectedDocId) || documents[0];
-  const [editableText, setEditableText] = useState(currentDoc?.transcription || '');
-  const [unclearList, setUnclearList] = useState<UnclearWordItem[]>(currentDoc?.unclearWords || []);
+  const [editableText, setEditableText] = useState('');
+  const [unclearList, setUnclearList] = useState<UnclearWordItem[]>([]);
   const [correctionInputs, setCorrectionInputs] = useState<Record<string, string>>({});
   const [focusedUnclearId, setFocusedUnclearId] = useState<string | null>(null);
 
@@ -406,14 +108,67 @@ export default function App() {
   const [isTestingGemini, setIsTestingGemini] = useState(false);
   const [geminiTestResult, setGeminiTestResult] = useState<GeminiTestResult | null>(null);
 
-  // Sync state on document switch
-  React.useEffect(() => {
-    setEditableText(currentDoc?.transcription || '');
-    setUnclearList(currentDoc?.unclearWords || []);
-    setIsEditing(false);
-    setFocusedUnclearId(null);
-    setCorrectionInputs({});
-  }, [selectedDocId, documents, currentDoc]);
+  const activeDocIdRef = useRef<string | null>(null);
+
+  // Hydrate private per-browser storage on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const savedDocs = await loadLocalDocuments();
+      const savedSelectedId = loadSelectedDocId();
+      if (cancelled) return;
+
+      setDocuments(savedDocs);
+      const matched = savedDocs.find((d) => d.id === savedSelectedId) || savedDocs[0];
+      setSelectedDocId(matched ? matched.id : '');
+      setIsStorageLoaded(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Persist documents strictly in this user's browser storage (IndexedDB)
+  useEffect(() => {
+    if (!isStorageLoaded) return;
+    void saveLocalDocuments(documents);
+  }, [documents, isStorageLoaded]);
+
+  // Persist selected document ID in this browser's localStorage
+  useEffect(() => {
+    if (!isStorageLoaded) return;
+    saveSelectedDocId(selectedDocId);
+  }, [selectedDocId, isStorageLoaded]);
+
+  // Sync editor state only when the active document changes
+  useEffect(() => {
+    const nextId = currentDoc?.id ?? null;
+    if (activeDocIdRef.current !== nextId) {
+      activeDocIdRef.current = nextId;
+      setEditableText(currentDoc?.transcription || '');
+      setUnclearList(currentDoc?.unclearWords || []);
+      setIsEditing(false);
+      setFocusedUnclearId(null);
+      setCorrectionInputs({});
+    }
+  }, [currentDoc]);
+
+  const updateCurrentDocContent = (nextText: string, nextUnclear?: UnclearWordItem[]) => {
+    if (!currentDoc) return;
+    const targetId = currentDoc.id;
+    setDocuments((prev) =>
+      prev.map((doc) =>
+        doc.id === targetId
+          ? {
+              ...doc,
+              transcription: nextText,
+              unclearWords: nextUnclear ?? doc.unclearWords
+            }
+          : doc
+      )
+    );
+  };
 
   // Handle file select
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -496,16 +251,16 @@ export default function App() {
     }
   };
 
-  const handleRestoreSamples = () => {
-    setDocuments((prev) => {
-      const existingIds = new Set(prev.map((d) => d.id));
-      const missingSamples = INITIAL_DOCUMENTS.filter((d) => !existingIds.has(d.id));
-      const next = [...prev, ...missingSamples];
-      if (!selectedDocId && next[0]) {
-        setSelectedDocId(next[0].id);
-      }
-      return next;
-    });
+  const handleClearAllDocuments = async () => {
+    await clearAllLocalDocuments();
+    activeDocIdRef.current = null;
+    setDocuments([]);
+    setSelectedDocId('');
+    setEditableText('');
+    setUnclearList([]);
+    setIsEditing(false);
+    setFocusedUnclearId(null);
+    setCorrectionInputs({});
   };
 
   // Virtual keyboard typing helpers (with strict scroll prevention)
@@ -513,7 +268,9 @@ export default function App() {
     if (!isEditing) setIsEditing(true);
     const textarea = textareaRef.current;
     if (!textarea) {
-      setEditableText((prev) => prev + char);
+      const nextText = editableText + char;
+      setEditableText(nextText);
+      updateCurrentDocContent(nextText);
       return;
     }
 
@@ -525,6 +282,7 @@ export default function App() {
 
     const newText = editableText.substring(0, start) + char + editableText.substring(end);
     setEditableText(newText);
+    updateCurrentDocContent(newText);
 
     requestAnimationFrame(() => {
       if (textareaRef.current) {
@@ -543,7 +301,9 @@ export default function App() {
     if (!isEditing) setIsEditing(true);
     const textarea = textareaRef.current;
     if (!textarea) {
-      setEditableText((prev) => prev.slice(0, -1));
+      const nextText = editableText.slice(0, -1);
+      setEditableText(nextText);
+      updateCurrentDocContent(nextText);
       return;
     }
 
@@ -556,6 +316,7 @@ export default function App() {
     if (start === end && start > 0) {
       const newText = editableText.substring(0, start - 1) + editableText.substring(end);
       setEditableText(newText);
+      updateCurrentDocContent(newText);
       requestAnimationFrame(() => {
         if (textareaRef.current) {
           textareaRef.current.focus({ preventScroll: true });
@@ -569,6 +330,7 @@ export default function App() {
     } else if (start !== end) {
       const newText = editableText.substring(0, start) + editableText.substring(end);
       setEditableText(newText);
+      updateCurrentDocContent(newText);
       requestAnimationFrame(() => {
         if (textareaRef.current) {
           textareaRef.current.focus({ preventScroll: true });
@@ -883,10 +645,12 @@ export default function App() {
 
     setEditableText(updatedText);
 
-    // Mark unclear word as resolved
-    setUnclearList((prev) =>
-      prev.map((w) => (w.id === item.id ? { ...w, resolved: true, correction: correctionText } : w))
+    // Mark unclear word as resolved and persist to browser storage
+    const updatedUnclear = unclearList.map((w) =>
+      w.id === item.id ? { ...w, resolved: true, correction: correctionText } : w
     );
+    setUnclearList(updatedUnclear);
+    updateCurrentDocContent(updatedText, updatedUnclear);
   };
 
   // Zoom and rotation controls
@@ -1119,7 +883,7 @@ export default function App() {
                   <div className="flex-1">
                     <p className="font-semibold">{apiError}</p>
                     <p className="mt-0.5 text-[11px] text-stone-600">
-                      ඔබට පහත පවතින නියැදි ලේඛන තෝරා පරීක්ෂා කර බැලිය හැක.
+                      පහත &ldquo;Gemini API Connection&rdquo; කොටස හරහා සේවාදායක සම්බන්ධතාව පරීක්ෂා කළ හැක.
                     </p>
                   </div>
                 </div>
@@ -1131,68 +895,87 @@ export default function App() {
 
       {/* Document Selector Bar */}
       <div className="bg-white border-b border-stone-200 px-4 sm:px-6 py-2.5">
-        <div className="max-w-7xl mx-auto flex items-center gap-2 overflow-x-auto">
-          <span className="text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap shrink-0">
-            පවතින ලේඛන (Available Documents):
-          </span>
-          {documents.map((doc) => (
-            <div
-              key={doc.id}
-              className={`flex items-center rounded-lg transition-all ${
-                selectedDocId === doc.id
-                  ? 'bg-stone-900 text-white shadow-xs'
-                  : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-              }`}
-            >
-              <button
-                onClick={() => setSelectedDocId(doc.id)}
-                className="px-3 py-1.5 text-xs font-medium whitespace-nowrap flex items-center gap-1.5"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                <span>{doc.title}</span>
-                {doc.unclearWords && doc.unclearWords.length > 0 && (
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
-                      selectedDocId === doc.id
-                        ? 'bg-amber-400 text-stone-950'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                    title={`${doc.unclearWords.length} unclear words detected`}
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2 overflow-x-auto flex-1 min-w-0">
+            <span className="text-xs font-bold text-stone-500 uppercase tracking-wider whitespace-nowrap shrink-0">
+              මගේ ලේඛන (My Browser Documents):
+            </span>
+            {documents.length === 0 ? (
+              <span className="text-xs text-stone-400 italic">
+                ලේඛන කිසිවක් නැත (No saved documents yet)
+              </span>
+            ) : (
+              documents.map((doc) => (
+                <div
+                  key={doc.id}
+                  className={`flex items-center rounded-lg transition-all ${
+                    selectedDocId === doc.id
+                      ? 'bg-stone-900 text-white shadow-xs'
+                      : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                  }`}
+                >
+                  <button
+                    onClick={() => setSelectedDocId(doc.id)}
+                    className="px-3 py-1.5 text-xs font-medium whitespace-nowrap flex items-center gap-1.5"
                   >
-                    {doc.unclearWords.length}
-                  </span>
-                )}
-              </button>
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>{doc.title}</span>
+                    {doc.unclearWords && doc.unclearWords.length > 0 && (
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          selectedDocId === doc.id
+                            ? 'bg-amber-400 text-stone-950'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                        title={`${doc.unclearWords.length} unclear words detected`}
+                      >
+                        {doc.unclearWords.length}
+                      </span>
+                    )}
+                  </button>
 
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRemoveDocument(doc.id);
+                    }}
+                    className={`ml-0.5 mr-1.5 px-1.5 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1 transition-all ${
+                      selectedDocId === doc.id
+                        ? 'bg-red-600 hover:bg-red-500 text-white shadow-2xs'
+                        : 'bg-red-50 hover:bg-red-100 text-red-600 border border-red-200'
+                    }`}
+                    title="මෙම ලේඛනය ඉවත් කරන්න (Delete document)"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>මකන්න</span>
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              className="inline-flex items-center gap-1 text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md font-medium"
+              title="Your documents are stored locally inside your own Chrome browser only and are never shared with other users or saved on the server."
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+              <span>මෙම බ්‍රවුසරයේ පමණක් සුරැකේ (Private to this browser)</span>
+            </span>
+
+            {documents.length > 0 && (
               <button
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleRemoveDocument(doc.id);
-                }}
-                className={`ml-0.5 mr-1.5 px-1.5 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1 transition-all ${
-                  selectedDocId === doc.id
-                    ? 'bg-red-600 hover:bg-red-500 text-white shadow-2xs'
-                    : 'bg-red-50 hover:bg-red-100 text-red-600 border border-red-200'
-                }`}
-                title="මෙම ලේඛනය ඉවත් කරන්න (Delete document)"
+                onClick={handleClearAllDocuments}
+                className="px-2.5 py-1 rounded-md text-[11px] font-semibold bg-red-50 hover:bg-red-600 text-red-600 hover:text-white border border-red-200 hover:border-red-600 flex items-center gap-1 transition-colors"
+                title="මෙම බ්‍රවුසරයේ සුරැකි සියලු ලේඛන මකන්න (Clear all local browser documents)"
               >
                 <Trash2 className="w-3 h-3" />
-                <span>මකන්න</span>
+                <span>සියල්ල මකන්න (Clear All)</span>
               </button>
-            </div>
-          ))}
-          {INITIAL_DOCUMENTS.some((sample) => !documents.some((d) => d.id === sample.id)) && (
-            <button
-              type="button"
-              onClick={handleRestoreSamples}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 flex items-center gap-1 shrink-0 transition-colors"
-              title="මකා දැමූ නියැදි ලේඛන නැවත ලබාගන්න"
-            >
-              <RefreshCw className="w-3 h-3" />
-              <span>නියැදි නැවත ගන්න (Restore)</span>
-            </button>
-          )}
+            )}
+          </div>
         </div>
       </div>
 
@@ -1200,31 +983,33 @@ export default function App() {
       {!currentDoc ? (
         <main className="flex-1 max-w-3xl w-full mx-auto p-6 flex flex-col items-center justify-center text-center">
           <div className="bg-white border border-stone-200 rounded-2xl p-8 shadow-xs w-full">
-            <FileText className="w-12 h-12 mx-auto text-stone-300 mb-3" />
-            <h2 className="text-base font-bold text-stone-800 mb-1">
-              දැනට ලේඛන කිසිවක් තෝරා නොමැත (No Documents Available)
-            </h2>
-            <p className="text-xs text-stone-500 mb-5">
-              ඉහත ඇති Upload කොටසෙන් නව අත්අකුරු ලේඛනයක් උඩුගත කරන්න හෝ පෙර නියැදි ලේඛන නැවත පූරණය කරන්න.
-            </p>
-            <div className="flex items-center justify-center gap-3 flex-wrap">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition-colors"
-              >
-                <Upload className="w-4 h-4" />
-                <span>මුල් ලේඛනය උඩුගත කරන්න</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleRestoreSamples}
-                className="px-4 py-2 rounded-lg text-xs font-medium bg-stone-100 hover:bg-stone-200 text-stone-700 border border-stone-300 flex items-center gap-1.5 transition-colors"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>නියැදි ලේඛන ප්‍රතිස්ථාපනය (Restore Samples)</span>
-              </button>
-            </div>
+            {!isStorageLoaded ? (
+              <div className="py-6 flex flex-col items-center gap-2 text-stone-500">
+                <RefreshCw className="w-7 h-7 animate-spin text-stone-400" />
+                <p className="text-xs font-medium">බ්‍රවුසර මතකය පූරණය වෙමින් පවතී...</p>
+              </div>
+            ) : (
+              <>
+                <FileText className="w-12 h-12 mx-auto text-stone-300 mb-3" />
+                <h2 className="text-base font-bold text-stone-800 mb-1.5">
+                  මෙම බ්‍රවුසරයේ දැනට ලේඛන කිසිවක් නොමැත (No Documents Yet)
+                </h2>
+                <p className="text-xs text-stone-500 max-w-lg mx-auto leading-relaxed mb-5">
+                  ඔබ උඩුගත කරන සියලු අත්අකුරු ලේඛන සහ පිටපත් සුරැකෙන්නේ ඔබගේම Chrome බ්‍රවුසර මතකයේ පමණි.
+                  වෙනත් කිසිදු පරිශීලකයෙකුට ඔබගේ ගොනු දැකිය නොහැක.
+                </p>
+                <div className="flex items-center justify-center gap-3 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition-colors shadow-xs"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>මුල් ලේඛනය උඩුගත කරන්න (Upload Original Document)</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </main>
       ) : (
@@ -1375,7 +1160,11 @@ export default function App() {
               <textarea
                 ref={textareaRef}
                 value={editableText}
-                onChange={(e) => setEditableText(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditableText(val);
+                  updateCurrentDocContent(val);
+                }}
                 className="w-full flex-1 p-3.5 font-normal text-stone-900 text-sm sm:text-base leading-relaxed bg-stone-50/50 border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none font-sans min-h-[220px]"
                 placeholder="මෙතැනින් පිටපත සංස්කරණය කරන්න හෝ පහත සිංහල යතුරුපුවරුවෙන් ටයිප් කරන්න..."
               />
