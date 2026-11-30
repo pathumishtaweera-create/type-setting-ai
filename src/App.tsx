@@ -22,12 +22,26 @@ import {
   Info,
   Keyboard,
   Trash2,
-  Wifi,
-  Clock,
-  ShieldCheck
+  ShieldCheck,
+  FileSpreadsheet
 } from 'lucide-react';
-import { Document, Paragraph, TextRun, Packer, HeadingLevel } from 'docx';
 import { SinhalaKeyboard } from './components/SinhalaKeyboard';
+import { OfficialLetterPreview } from './components/OfficialLetterPreview';
+import {
+  SECRET_DIAGNOSTIC_PATH,
+  SecretOpenRouterDiagnostic
+} from './components/SecretOpenRouterDiagnostic';
+import {
+  formatAsOfficialLetter,
+  formattedLetterToPlainText,
+  verifyExactTextPreservation,
+  type FormattedLetterDocument,
+  type LetterBlockRole
+} from './utils/officialLetterFormatter';
+import {
+  buildFormattedLetterDocxBlob,
+  buildOriginalTranscriptionDocxBlob
+} from './utils/docxExport';
 import {
   loadLocalDocuments,
   saveLocalDocuments,
@@ -53,25 +67,27 @@ export interface DocumentItem {
   imagePath: string;
   transcription: string;
   unclearWords: UnclearWordItem[];
+  formattedLetter?: FormattedLetterDocument;
   date: string;
   author: string;
   isUploaded?: boolean;
 }
 
-export interface GeminiTestResult {
-  success: boolean;
-  apiKeyConfigured: boolean;
-  apiKeyValid?: boolean | null;
-  googleApiReachable: boolean;
-  openRouterReachable?: boolean;
-  httpStatus?: number;
-  errorCategory?: string;
-  model: string;
-  message: string;
-  durationMs: number;
+function isSecretDiagnosticRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const pathname = window.location.pathname.replace(/\/+$/, '');
+  const hash = window.location.hash.replace(/^#/, '').replace(/\/+$/, '');
+  return pathname === SECRET_DIAGNOSTIC_PATH || hash === SECRET_DIAGNOSTIC_PATH;
 }
 
 export default function App() {
+  if (isSecretDiagnosticRoute()) {
+    return <SecretOpenRouterDiagnostic />;
+  }
+  return <MainWorkspace />;
+}
+
+function MainWorkspace() {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string>('');
   const [isStorageLoaded, setIsStorageLoaded] = useState<boolean>(false);
@@ -80,8 +96,13 @@ export default function App() {
   const [rotation, setRotation] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [isEditing, setIsEditing] = useState(false);
+  const [viewMode, setViewMode] = useState<'original' | 'formatted'>('original');
+  const [isEditingFormatted, setIsEditingFormatted] = useState(false);
   const [showKeyboard, setShowKeyboard] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const activeFormattedBlockRef = useRef<{ blockId: string; element: HTMLTextAreaElement } | null>(
+    null
+  );
 
   // Upload state
   const [selectedFile, setSelectedFile] = useState<{
@@ -104,10 +125,6 @@ export default function App() {
   const [unclearList, setUnclearList] = useState<UnclearWordItem[]>([]);
   const [correctionInputs, setCorrectionInputs] = useState<Record<string, string>>({});
   const [focusedUnclearId, setFocusedUnclearId] = useState<string | null>(null);
-
-  // Gemini API Connection Test state
-  const [isTestingGemini, setIsTestingGemini] = useState(false);
-  const [geminiTestResult, setGeminiTestResult] = useState<GeminiTestResult | null>(null);
 
   const activeDocIdRef = useRef<string | null>(null);
 
@@ -150,6 +167,9 @@ export default function App() {
       setEditableText(currentDoc?.transcription || '');
       setUnclearList(currentDoc?.unclearWords || []);
       setIsEditing(false);
+      setViewMode('original');
+      setIsEditingFormatted(false);
+      activeFormattedBlockRef.current = null;
       setFocusedUnclearId(null);
       setCorrectionInputs({});
     }
@@ -168,6 +188,125 @@ export default function App() {
             }
           : doc
       )
+    );
+  };
+
+  // Code-based Official Letter Formatter (keeps original transcription completely untouched)
+  const handleFormatAsOfficialLetter = (forceReformat = false) => {
+    if (!currentDoc) return;
+    const existing = currentDoc.formattedLetter;
+    if (!forceReformat && existing && existing.sourceTextAtFormat === editableText) {
+      setViewMode('formatted');
+      setIsEditingFormatted(false);
+      return;
+    }
+
+    const formatted = formatAsOfficialLetter(editableText);
+    const targetId = currentDoc.id;
+    setDocuments((prev) =>
+      prev.map((doc) =>
+        doc.id === targetId
+          ? {
+              ...doc,
+              formattedLetter: formatted
+            }
+          : doc
+      )
+    );
+    setViewMode('formatted');
+    setIsEditingFormatted(false);
+  };
+
+  // Edit formatted document blocks independently without altering original transcription
+  const handleUpdateFormattedBlock = (blockId: string, newText: string) => {
+    if (!currentDoc?.formattedLetter) return;
+    const targetId = currentDoc.id;
+    const nextLines = newText.split('\n');
+    setDocuments((prev) =>
+      prev.map((doc) => {
+        if (doc.id !== targetId || !doc.formattedLetter) return doc;
+        return {
+          ...doc,
+          formattedLetter: {
+            ...doc.formattedLetter,
+            blocks: doc.formattedLetter.blocks.map((block) =>
+              block.id === blockId ? { ...block, lines: nextLines } : block
+            )
+          }
+        };
+      })
+    );
+  };
+
+  const handleChangeFormattedBlockRole = (blockId: string, newRole: LetterBlockRole) => {
+    if (!currentDoc?.formattedLetter) return;
+    const targetId = currentDoc.id;
+    setDocuments((prev) =>
+      prev.map((doc) => {
+        if (doc.id !== targetId || !doc.formattedLetter) return doc;
+        return {
+          ...doc,
+          formattedLetter: {
+            ...doc.formattedLetter,
+            blocks: doc.formattedLetter.blocks.map((block) =>
+              block.id === blockId ? { ...block, role: newRole } : block
+            )
+          }
+        };
+      })
+    );
+  };
+
+  const handleMergeFormattedWithNextBlock = (blockId: string) => {
+    if (!currentDoc?.formattedLetter) return;
+    const targetId = currentDoc.id;
+    setDocuments((prev) =>
+      prev.map((doc) => {
+        if (doc.id !== targetId || !doc.formattedLetter) return doc;
+        const blocks = [...doc.formattedLetter.blocks];
+        const idx = blocks.findIndex((b) => b.id === blockId);
+        if (idx === -1 || idx >= blocks.length - 1) return doc;
+        const currentText = blocks[idx].lines.map((l) => l.trim()).filter(Boolean).join(' ');
+        const nextText = blocks[idx + 1].lines.map((l) => l.trim()).filter(Boolean).join(' ');
+        const merged = [currentText, nextText].filter(Boolean).join(' ');
+        blocks[idx] = { ...blocks[idx], lines: [merged] };
+        blocks.splice(idx + 1, 1);
+        return {
+          ...doc,
+          formattedLetter: {
+            ...doc.formattedLetter,
+            blocks
+          }
+        };
+      })
+    );
+  };
+
+  const handleSplitFormattedBlockLines = (blockId: string) => {
+    if (!currentDoc?.formattedLetter) return;
+    const targetId = currentDoc.id;
+    setDocuments((prev) =>
+      prev.map((doc) => {
+        if (doc.id !== targetId || !doc.formattedLetter) return doc;
+        const blocks = [...doc.formattedLetter.blocks];
+        const idx = blocks.findIndex((b) => b.id === blockId);
+        if (idx === -1) return doc;
+        const splitParts = blocks[idx].lines.map((l) => l.trim()).filter(Boolean);
+        if (splitParts.length <= 1) return doc;
+        const replacement = splitParts.map((line, i) => ({
+          id: `${blockId}-split-${Date.now()}-${i}`,
+          role: blocks[idx].role,
+          lines: [line]
+        }));
+        blocks.splice(idx, 1, ...replacement);
+        return {
+          ...doc,
+          formattedLetter: {
+            ...doc.formattedLetter,
+            blocks
+          }
+        };
+      })
     );
   };
 
@@ -264,8 +403,37 @@ export default function App() {
     setCorrectionInputs({});
   };
 
-  // Virtual keyboard typing helpers (with strict scroll prevention)
+  // Virtual keyboard typing helpers (supports both Original Transcription and Formatted Letter without viewport scroll jumps)
   const handleInsertCharAtCursor = (char: string) => {
+    if (viewMode === 'formatted') {
+      if (!isEditingFormatted) setIsEditingFormatted(true);
+      const activeBlock = activeFormattedBlockRef.current;
+      if (!activeBlock || !currentDoc?.formattedLetter) return;
+
+      const { blockId, element } = activeBlock;
+      const currentVal = element.value;
+      const start = element.selectionStart ?? currentVal.length;
+      const end = element.selectionEnd ?? currentVal.length;
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
+
+      const newVal = currentVal.substring(0, start) + char + currentVal.substring(end);
+      handleUpdateFormattedBlock(blockId, newVal);
+
+      requestAnimationFrame(() => {
+        if (activeFormattedBlockRef.current?.element) {
+          const el = activeFormattedBlockRef.current.element;
+          el.focus({ preventScroll: true });
+          const newPos = start + char.length;
+          el.setSelectionRange(newPos, newPos);
+        }
+        if (window.scrollY !== scrollY || window.scrollX !== scrollX) {
+          window.scrollTo(scrollX, scrollY);
+        }
+      });
+      return;
+    }
+
     if (!isEditing) setIsEditing(true);
     const textarea = textareaRef.current;
     if (!textarea) {
@@ -299,6 +467,48 @@ export default function App() {
   };
 
   const handleBackspaceAtCursor = () => {
+    if (viewMode === 'formatted') {
+      if (!isEditingFormatted) setIsEditingFormatted(true);
+      const activeBlock = activeFormattedBlockRef.current;
+      if (!activeBlock || !currentDoc?.formattedLetter) return;
+
+      const { blockId, element } = activeBlock;
+      const currentVal = element.value;
+      const start = element.selectionStart ?? currentVal.length;
+      const end = element.selectionEnd ?? currentVal.length;
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
+
+      if (start === end && start > 0) {
+        const newVal = currentVal.substring(0, start - 1) + currentVal.substring(end);
+        handleUpdateFormattedBlock(blockId, newVal);
+        requestAnimationFrame(() => {
+          if (activeFormattedBlockRef.current?.element) {
+            const el = activeFormattedBlockRef.current.element;
+            el.focus({ preventScroll: true });
+            el.setSelectionRange(start - 1, start - 1);
+          }
+          if (window.scrollY !== scrollY || window.scrollX !== scrollX) {
+            window.scrollTo(scrollX, scrollY);
+          }
+        });
+      } else if (start !== end) {
+        const newVal = currentVal.substring(0, start) + currentVal.substring(end);
+        handleUpdateFormattedBlock(blockId, newVal);
+        requestAnimationFrame(() => {
+          if (activeFormattedBlockRef.current?.element) {
+            const el = activeFormattedBlockRef.current.element;
+            el.focus({ preventScroll: true });
+            el.setSelectionRange(start, start);
+          }
+          if (window.scrollY !== scrollY || window.scrollX !== scrollX) {
+            window.scrollTo(scrollX, scrollY);
+          }
+        });
+      }
+      return;
+    }
+
     if (!isEditing) setIsEditing(true);
     const textarea = textareaRef.current;
     if (!textarea) {
@@ -347,69 +557,6 @@ export default function App() {
 
   const handleSpaceAtCursor = () => handleInsertCharAtCursor(' ');
   const handleEnterAtCursor = () => handleInsertCharAtCursor('\n');
-
-  // Independent OpenRouter / Gemini 4 Argon API Connection Test
-  const handleTestGeminiConnection = async () => {
-    setIsTestingGemini(true);
-    setGeminiTestResult(null);
-    const startedAt = performance.now();
-
-    try {
-      const response = await fetch('/api/gemini-test', {
-        method: 'GET',
-        headers: { Accept: 'application/json' }
-      });
-
-      const elapsedMs = Math.round(performance.now() - startedAt);
-      const rawText = await response.text();
-      let data: Partial<GeminiTestResult> = {};
-
-      if (rawText) {
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          data = { message: rawText };
-        }
-      }
-
-      const reachable = data.openRouterReachable ?? data.googleApiReachable ?? false;
-
-      setGeminiTestResult({
-        success: Boolean(data.success && response.ok),
-        apiKeyConfigured: data.apiKeyConfigured ?? response.status !== 503,
-        apiKeyValid: data.apiKeyValid ?? null,
-        googleApiReachable: reachable,
-        openRouterReachable: reachable,
-        httpStatus: data.httpStatus ?? response.status,
-        errorCategory: data.errorCategory,
-        model: data.model || 'google/gemini-4-argon',
-        message:
-          data.message ||
-          (response.ok
-            ? 'OpenRouter connection successful.'
-            : `Connection test failed with HTTP ${response.status}.`),
-        durationMs: typeof data.durationMs === 'number' ? data.durationMs : elapsedMs
-      });
-    } catch (err: unknown) {
-      const elapsedMs = Math.round(performance.now() - startedAt);
-      setGeminiTestResult({
-        success: false,
-        apiKeyConfigured: false,
-        apiKeyValid: null,
-        googleApiReachable: false,
-        openRouterReachable: false,
-        errorCategory: 'CLIENT_NETWORK_ERROR',
-        model: 'google/gemini-4-argon',
-        message:
-          err instanceof Error
-            ? `Failed to reach backend endpoint (/api/gemini-test): ${err.message}`
-            : 'Failed to reach backend endpoint (/api/gemini-test).',
-        durationMs: elapsedMs
-      });
-    } finally {
-      setIsTestingGemini(false);
-    }
-  };
 
   // Compress/resize oversized images client-side so Vercel serverless 4.5MB payload limit is never exceeded
   const optimizeImageForApi = (
@@ -555,9 +702,13 @@ export default function App() {
     }
   };
 
-  // Copy Clean Transcription to clipboard
+  // Copy active document text to clipboard
   const handleCopy = () => {
-    navigator.clipboard.writeText(editableText);
+    const textToCopy =
+      viewMode === 'formatted' && currentDoc?.formattedLetter
+        ? formattedLetterToPlainText(currentDoc.formattedLetter)
+        : editableText;
+    navigator.clipboard.writeText(textToCopy);
     setCopied(true);
     setTimeout(() => setCopied(false), 2200);
   };
@@ -565,7 +716,11 @@ export default function App() {
   // Download Plain Text (.txt)
   const handleDownloadTxt = () => {
     if (!currentDoc) return;
-    const blob = new Blob([editableText], { type: 'text/plain;charset=utf-8' });
+    const textToSave =
+      viewMode === 'formatted' && currentDoc.formattedLetter
+        ? formattedLetterToPlainText(currentDoc.formattedLetter)
+        : editableText;
+    const blob = new Blob([textToSave], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -576,76 +731,46 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  /**
-   * MS Word (.docx) Document Generator
-   * STRICT REQUIREMENT:
-   * 1. Export transcription ONLY.
-   * 2. Do NOT insert labels like [අපැහැදිලි] or the Unclear Words report into the Word document.
-   * 3. Clean placeholders cleanly.
-   */
-  const handleDownloadDocx = async () => {
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  // 1. Download Original Transcription (.docx)
+  const handleDownloadOriginalDocx = async () => {
     if (!currentDoc) return;
     try {
-      // Clean transcription text: remove any stray [අපැහැදිලි] labels, comments, or report blocks
-      const cleanedLines = editableText
-        .split('\n')
-        .filter((line) => {
-          // Exclude any appended report headers or dividers
-          const trimmed = line.trim();
-          if (trimmed.startsWith('---') || trimmed.includes('[අපැහැදිලි / විශේෂ සටහන්') || trimmed.includes('[අපැහැදිලි වචන ලැයිස්තුව')) {
-            return false;
-          }
-          return true;
-        })
-        .map((line) => {
-          // Cleanly replace any inline [අපැහැදිලි / ...] or [අපැහැදිලි] labels with clean text
-          return line.replace(/\[අපැහැදිලි[^\]]*\]/g, '').replace(/_{3,}/g, '_____');
-        });
-
-      const paragraphs = cleanedLines.map((line) => {
-        return new Paragraph({
-          children: [
-            new TextRun({
-              text: line || '',
-              font: 'Iskoola Pota',
-              size: 24 // 12pt
-            })
-          ],
-          spacing: { after: 120 }
-        });
-      });
-
-      const doc = new Document({
+      const blob = await buildOriginalTranscriptionDocxBlob({
         title: currentDoc.title,
-        description: 'Transcribed Sinhala Handwritten Document',
-        creator: 'Sinhala Handwriting-to-Word System',
-        sections: [
-          {
-            properties: {},
-            children: [
-              new Paragraph({
-                text: currentDoc.title.replace(/^📄\s*/, ''),
-                heading: HeadingLevel.HEADING_1,
-                spacing: { after: 240 }
-              }),
-              ...paragraphs
-            ]
-          }
-        ]
+        transcription: editableText
       });
-
-      const blob = await Packer.toBlob(doc);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${currentDoc.author.replace(/\s+/g, '_')}-Transcription.docx`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      const safeName = currentDoc.title.replace(/^📄\s*/, '').replace(/[\\/:*?"<>|]/g, '').trim() || 'Sinhala-Document';
+      triggerBlobDownload(blob, `${safeName}-Original-Transcription.docx`);
     } catch (err) {
-      console.error('Error generating docx:', err);
+      console.error('Error generating original docx:', err);
       alert('Error generating Word document.');
+    }
+  };
+
+  // 2. Download Formatted Official Letter (.docx)
+  const handleDownloadFormattedDocx = async () => {
+    if (!currentDoc?.formattedLetter) return;
+    try {
+      const blob = await buildFormattedLetterDocxBlob({
+        title: currentDoc.title,
+        formattedLetter: currentDoc.formattedLetter
+      });
+      const safeName = currentDoc.title.replace(/^📄\s*/, '').replace(/[\\/:*?"<>|]/g, '').trim() || 'Sinhala-Document';
+      triggerBlobDownload(blob, `${safeName}-Official-Letter.docx`);
+    } catch (err) {
+      console.error('Error generating formatted letter docx:', err);
+      alert('Error generating Formatted Official Letter Word document.');
     }
   };
 
@@ -725,13 +850,29 @@ export default function App() {
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
             <button
-              onClick={handleDownloadDocx}
+              type="button"
+              onClick={handleDownloadOriginalDocx}
               disabled={!currentDoc}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white transition-all shadow-sm hover:shadow"
-              title="Download clean Microsoft Word document (.docx) without unclear labels"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white transition-all shadow-sm hover:shadow whitespace-nowrap shrink-0"
+              title="Download original handwritten transcription as Microsoft Word (.docx)"
             >
               <FileCheck className="w-4 h-4" />
-              <span>MS Word බාගත කරන්න (.docx)</span>
+              <span>Download Original Transcription (.docx)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDownloadFormattedDocx}
+              disabled={!currentDoc?.formattedLetter}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 disabled:opacity-40 text-white transition-all shadow-sm hover:shadow whitespace-nowrap shrink-0"
+              title={
+                currentDoc?.formattedLetter
+                  ? 'Download formatted A4 official letter as Microsoft Word (.docx)'
+                  : 'Click "Format as Official Letter" first to enable official letter download'
+              }
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Download Formatted Official Letter (.docx)</span>
             </button>
 
             <button
@@ -904,9 +1045,6 @@ export default function App() {
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div className="flex-1">
                     <p className="font-semibold">{apiError}</p>
-                    <p className="mt-0.5 text-[11px] text-stone-600">
-                      පහත &ldquo;Gemini API Connection&rdquo; කොටස හරහා සේවාදායක සම්බන්ධතාව පරීක්ෂා කළ හැක.
-                    </p>
                   </div>
                 </div>
               )}
@@ -1117,85 +1255,134 @@ export default function App() {
           </div>
         </section>
 
-        {/* Center Column: Editable Clean Transcription (5 Cols) */}
+        {/* Center Column: Editable Clean Transcription OR Formatted Official Letter (5 Cols) */}
         <section className="lg:col-span-5 flex flex-col bg-white rounded-xl border border-stone-200 shadow-xs overflow-hidden">
           <div className="px-4 py-3 border-b border-stone-200 bg-stone-50/70 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <FileText className="w-4 h-4 text-emerald-600" />
               <span className="text-xs font-semibold uppercase tracking-wider text-stone-700">
-                ප්‍රධාන පිටපත (Main Transcription)
+                {viewMode === 'formatted'
+                  ? 'නිල ලිපි ආකෘතිය (Official Letter)'
+                  : 'ප්‍රධාන පිටපත (Main Transcription)'}
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !showKeyboard;
-                  setShowKeyboard(next);
-                  if (next && !isEditing) setIsEditing(true);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors border shadow-2xs ${
-                  showKeyboard
-                    ? 'bg-blue-600 text-white border-blue-600'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
-                }`}
-                title="සිංහල අතථ්‍ය යතුරුපුවරුව විවෘත කරන්න / සඟවන්න (Toggle Sinhala Virtual Keyboard)"
-              >
-                <Keyboard className="w-3.5 h-3.5" />
-                <span>සිංහල යතුරුපුවරුව {showKeyboard ? '(සඟවන්න)' : ''}</span>
-              </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {viewMode === 'original' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleFormatAsOfficialLetter(false)}
+                    disabled={!editableText.trim()}
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold bg-stone-900 hover:bg-stone-800 disabled:opacity-40 text-white transition-colors shadow-2xs whitespace-nowrap shrink-0"
+                    title="Arrange the recognised Sinhala text into an official A4 letter layout without changing any words"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>Format as Official Letter</span>
+                  </button>
 
-              <button
-                onClick={() => setIsEditing(!isEditing)}
-                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors border ${
-                  isEditing
-                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                    : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
-                }`}
-              >
-                {isEditing ? 'දසුන (View)' : 'සංස්කරණය (Edit)'}
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !showKeyboard;
+                      setShowKeyboard(next);
+                      if (next && !isEditing) setIsEditing(true);
+                    }}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors border shadow-2xs whitespace-nowrap shrink-0 ${
+                      showKeyboard
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                    }`}
+                    title="සිංහල අතථ්‍ය යතුරුපුවරුව විවෘත කරන්න / සඟවන්න (Toggle Sinhala Virtual Keyboard)"
+                  >
+                    <Keyboard className="w-3.5 h-3.5" />
+                    <span>සිංහල යතුරුපුවරුව {showKeyboard ? '(සඟවන්න)' : ''}</span>
+                  </button>
+
+                  <button
+                    onClick={() => setIsEditing(!isEditing)}
+                    className={`px-3 py-1 rounded-md text-xs font-medium transition-colors border whitespace-nowrap shrink-0 ${
+                      isEditing
+                        ? 'bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                    }`}
+                  >
+                    {isEditing ? 'දසුන (View)' : 'සංස්කරණය (Edit)'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
-          {/* Search Bar */}
-          <div className="px-4 py-2 border-b border-stone-100 bg-stone-50/40 flex items-center gap-2">
-            <Search className="w-3.5 h-3.5 text-stone-400" />
-            <input
-              type="text"
-              placeholder="පිටපතෙහි වචන සොයන්න..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="text-xs bg-transparent border-none focus:outline-none w-full text-stone-700 placeholder-stone-400"
+          {viewMode === 'formatted' && currentDoc.formattedLetter ? (
+            <OfficialLetterPreview
+              formattedLetter={currentDoc.formattedLetter}
+              originalWordCount={
+                verifyExactTextPreservation(editableText, currentDoc.formattedLetter).originalWordCount
+              }
+              isWordCountPreserved={
+                verifyExactTextPreservation(editableText, currentDoc.formattedLetter).preserved
+              }
+              isEditing={isEditingFormatted}
+              showKeyboard={showKeyboard}
+              onToggleEdit={() => setIsEditingFormatted((v) => !v)}
+              onToggleKeyboard={() => {
+                const next = !showKeyboard;
+                setShowKeyboard(next);
+                if (next && !isEditingFormatted) setIsEditingFormatted(true);
+              }}
+              onUpdateBlockText={handleUpdateFormattedBlock}
+              onChangeBlockRole={handleChangeFormattedBlockRole}
+              onMergeWithNextBlock={handleMergeFormattedWithNextBlock}
+              onSplitBlockLines={handleSplitFormattedBlockLines}
+              onActiveBlockFocus={(blockId, element) => {
+                activeFormattedBlockRef.current = { blockId, element };
+              }}
+              onReturnToOriginal={() => setViewMode('original')}
+              onReformatFromOriginal={() => handleFormatAsOfficialLetter(true)}
+              onDownloadFormattedDocx={handleDownloadFormattedDocx}
             />
-            {searchQuery && (
-              <button onClick={() => setSearchQuery('')} className="text-xs text-stone-400 hover:text-stone-600 px-1">
-                මකන්න
-              </button>
-            )}
-          </div>
+          ) : (
+            <>
+              {/* Search Bar */}
+              <div className="px-4 py-2 border-b border-stone-100 bg-stone-50/40 flex items-center gap-2">
+                <Search className="w-3.5 h-3.5 text-stone-400" />
+                <input
+                  type="text"
+                  placeholder="පිටපතෙහි වචන සොයන්න..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="text-xs bg-transparent border-none focus:outline-none w-full text-stone-700 placeholder-stone-400"
+                />
+                {searchQuery && (
+                  <button onClick={() => setSearchQuery('')} className="text-xs text-stone-400 hover:text-stone-600 px-1">
+                    මකන්න
+                  </button>
+                )}
+              </div>
 
-          {/* Content Area (Scrollable text editor) */}
-          <div className={`p-4 sm:p-5 overflow-auto flex flex-col ${showKeyboard ? 'h-[320px] sm:h-[350px]' : 'flex-1 max-h-[660px]'}`}>
-            {isEditing ? (
-              <textarea
-                ref={textareaRef}
-                value={editableText}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setEditableText(val);
-                  updateCurrentDocContent(val);
-                }}
-                className="w-full flex-1 p-3.5 font-normal text-stone-900 text-sm sm:text-base leading-relaxed bg-stone-50/50 border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none font-sans min-h-[220px]"
-                placeholder="මෙතැනින් පිටපත සංස්කරණය කරන්න හෝ පහත සිංහල යතුරුපුවරුවෙන් ටයිප් කරන්න..."
-              />
-            ) : (
-              <article className="bg-stone-50/60 p-5 rounded-lg border border-stone-200 font-normal text-stone-900 text-sm sm:text-base leading-relaxed whitespace-pre-wrap select-text font-sans">
-                {highlightMatches(editableText)}
-              </article>
-            )}
-          </div>
+              {/* Content Area (Scrollable text editor) */}
+              <div className={`p-4 sm:p-5 overflow-auto flex flex-col ${showKeyboard ? 'h-[320px] sm:h-[350px]' : 'flex-1 max-h-[660px]'}`}>
+                {isEditing ? (
+                  <textarea
+                    ref={textareaRef}
+                    value={editableText}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setEditableText(val);
+                      updateCurrentDocContent(val);
+                    }}
+                    className="w-full flex-1 p-3.5 font-normal text-stone-900 text-sm sm:text-base leading-relaxed bg-stone-50/50 border border-stone-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none font-sans min-h-[220px]"
+                    placeholder="මෙතැනින් පිටපත සංස්කරණය කරන්න හෝ පහත සිංහල යතුරුපුවරුවෙන් ටයිප් කරන්න..."
+                  />
+                ) : (
+                  <article className="bg-stone-50/60 p-5 rounded-lg border border-stone-200 font-normal text-stone-900 text-sm sm:text-base leading-relaxed whitespace-pre-wrap select-text font-sans">
+                    {highlightMatches(editableText)}
+                  </article>
+                )}
+              </div>
+            </>
+          )}
 
           {/* Sinhala On-Screen Virtual Keyboard (Docked cleanly below the editor) */}
           {showKeyboard && (
@@ -1343,92 +1530,6 @@ export default function App() {
         </section>
       </main>
       )}
-
-      {/* Separate Diagnostic Section: OpenRouter / Gemini 4 Argon Connection Test */}
-      <section className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-6">
-        <div className="bg-white rounded-xl border border-stone-200 shadow-xs p-4 sm:p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-stone-100 border border-stone-200 flex items-center justify-center shrink-0">
-                <Wifi className="w-4 h-4 text-stone-700" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-stone-900">
-                  OpenRouter &amp; Gemini 4 Argon Connection
-                </h2>
-                <p className="text-xs text-stone-500">
-                  Independently verify that OPENROUTER_API_KEY is valid and the configured model (google/gemini-4-argon) responds through OpenRouter.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleTestGeminiConnection}
-              disabled={isTestingGemini}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white transition-colors shadow-xs disabled:opacity-50 shrink-0"
-            >
-              {isTestingGemini ? (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                  <span>Testing Connection...</span>
-                </>
-              ) : (
-                <>
-                  <Wifi className="w-3.5 h-3.5" />
-                  <span>Test OpenRouter Connection</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {geminiTestResult && (
-            <div
-              className={`mt-4 p-3.5 rounded-lg border text-xs ${
-                geminiTestResult.success
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-red-50 border-red-200 text-red-900'
-              }`}
-            >
-              <div className="flex items-start gap-2">
-                {geminiTestResult.success ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
-                )}
-                <div className="flex-1 space-y-1.5">
-                  <p className="font-semibold">{geminiTestResult.message}</p>
-
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] opacity-90">
-                    <span>
-                      <strong>Model Returned:</strong> {geminiTestResult.model}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="w-3 h-3" />
-                      <strong>Time taken:</strong> {geminiTestResult.durationMs} ms
-                    </span>
-                    <span>
-                      <strong>API Key Configured:</strong> {geminiTestResult.apiKeyConfigured ? 'Yes' : 'No'}
-                    </span>
-                    <span>
-                      <strong>OpenRouter Reachable:</strong>{' '}
-                      {(geminiTestResult.openRouterReachable ?? geminiTestResult.googleApiReachable)
-                        ? 'Yes'
-                        : 'No'}
-                    </span>
-                    {!geminiTestResult.success && geminiTestResult.errorCategory && (
-                      <span>
-                        <strong>Error Category:</strong> {geminiTestResult.errorCategory}
-                        {geminiTestResult.httpStatus ? ` (HTTP ${geminiTestResult.httpStatus})` : ''}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </section>
     </div>
   );
 }
