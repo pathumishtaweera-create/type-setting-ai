@@ -1,3 +1,5 @@
+import { getConfiguredOpenRouterModel, getOpenRouterApiKey } from './_openrouter.ts';
+
 interface ApiRequest {
   method?: string;
 }
@@ -18,6 +20,8 @@ export default function handler(req: ApiRequest, res: ApiResponse) {
 
   return res.status(200).json({
     status: 'ok',
-    hasApiKey: !!process.env.GEMINI_API_KEY
+    provider: 'openrouter',
+    hasApiKey: !!getOpenRouterApiKey(),
+    model: getConfiguredOpenRouterModel()
   });
 }

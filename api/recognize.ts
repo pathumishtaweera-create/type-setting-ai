@@ -1,4 +1,9 @@
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import {
+  callOpenRouterChat,
+  classifyOpenRouterError,
+  getConfiguredOpenRouterModel,
+  getOpenRouterApiKey
+} from './_openrouter.ts';
 
 interface ApiRequest {
   method?: string;
@@ -11,12 +16,14 @@ interface ApiResponse {
   setHeader?: (name: string, value: string) => void;
 }
 
+const RECOGNITION_TIMEOUT_MS = 50000;
+
 const RECOGNITION_PROMPT = `You are a certified Sinhala palaeographer and handwriting recognition expert.
 Analyze the handwritten Sinhala document in this image thoroughly.
 
 TASK REQUIREMENTS:
 1. Transcribe the handwritten text line-by-line accurately into clean Sinhala Unicode.
-2. Maintain natural paragraph breaks, bullet points, numbered lists, and structure.
+2. Do NOT translate, summarise, rewrite, or silently correct original spelling or grammar. Preserve the writer's original wording, punctuation, sentence order, paragraph breaks, bullet points, numbered lists, and layout as closely as possible.
 3. UNCLEAR WORDS DISCIPLINE (CRITICAL):
    - Whenever a word, character, or phrase is smudged, faint, illegible, or you lack high confidence:
      * DO NOT guess or invent words to fill gaps.
@@ -46,66 +53,53 @@ Output strictly valid JSON (no markdown fences, just JSON):
   ]
 }`;
 
-async function runRecognitionWithFallback(
-  ai: GoogleGenAI,
-  mimeType: string,
-  cleanBase64: string
-) {
-  const contents = [
-    {
-      role: 'user',
-      parts: [
-        {
-          inlineData: {
-            mimeType,
-            data: cleanBase64
-          }
-        },
-        {
-          text: RECOGNITION_PROMPT
-        }
-      ]
+function parseRecognitionJson(responseText: string): {
+  title: string;
+  transcription: string;
+  unclearWords: unknown[];
+} {
+  const stripped = responseText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const tryParse = (candidate: string) => {
+    const parsed = JSON.parse(candidate) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object') {
+      return {
+        title: typeof parsed.title === 'string' && parsed.title.trim()
+          ? parsed.title.trim()
+          : 'හඳුනාගත් සිංහල ලේඛනය',
+        transcription: typeof parsed.transcription === 'string' ? parsed.transcription : '',
+        unclearWords: Array.isArray(parsed.unclearWords) ? parsed.unclearWords : []
+      };
     }
-  ];
+    return null;
+  };
 
   try {
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('503_PRIMARY_TIMEOUT')), 12000)
-    );
-    return await Promise.race([
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
-        }
-      }),
-      timeoutPromise
-    ]);
-  } catch (err: unknown) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    const isTransient =
-      errMsg.includes('503') ||
-      errMsg.includes('UNAVAILABLE') ||
-      errMsg.includes('429') ||
-      errMsg.includes('RESOURCE_EXHAUSTED') ||
-      errMsg.includes('TIMEOUT');
-
-    if (!isTransient) {
-      throw err;
-    }
-
-    // Fallback to gemini-3.1-flash-lite if gemini-4-hydrogen is slow or under temporary high demand
-    return await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents,
-      config: {
-        responseMimeType: 'application/json',
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
-      }
-    });
+    const direct = tryParse(stripped);
+    if (direct) return direct;
+  } catch {
+    // Try extracting the outermost JSON object
   }
+
+  const jsonMatch = stripped.match(/\{[\s\S]*\}/);
+  if (jsonMatch) {
+    try {
+      const extracted = tryParse(jsonMatch[0]);
+      if (extracted) return extracted;
+    } catch {
+      // Fall through to raw transcription fallback
+    }
+  }
+
+  return {
+    title: 'හඳුනාගත් සිංහල ලේඛනය',
+    transcription: stripped,
+    unclearWords: []
+  };
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
@@ -115,6 +109,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       message: 'Method not allowed. Use POST.'
     });
   }
+
+  const configuredModel = getConfiguredOpenRouterModel();
+  const apiKey = getOpenRouterApiKey();
 
   try {
     let body = req.body;
@@ -148,61 +145,90 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       });
     }
 
-    const safeMimeType =
-      typeof mimeType === 'string' && mimeType.startsWith('image/')
-        ? mimeType
-        : 'image/png';
-
-    const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
       return res.status(503).json({
         error: 'MISSING_API_KEY',
+        model: configuredModel,
         message:
-          'Gemini API key is not configured. Please add GEMINI_API_KEY in Vercel Environment Variables (or local .env).'
+          'OpenRouter API key is not configured. Please add OPENROUTER_API_KEY in Vercel Environment Variables (or local .env).'
       });
     }
 
-    const ai = new GoogleGenAI({
+    let safeMimeType =
+      typeof mimeType === 'string' && mimeType.startsWith('image/')
+        ? mimeType.toLowerCase()
+        : 'image/png';
+    if (safeMimeType === 'image/jpg') {
+      safeMimeType = 'image/jpeg';
+    }
+
+    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '').trim();
+    if (!cleanBase64) {
+      return res.status(400).json({
+        error: 'MISSING_IMAGE',
+        message: 'Image data is required.'
+      });
+    }
+
+    const dataUrl = `data:${safeMimeType};base64,${cleanBase64}`;
+
+    const result = await callOpenRouterChat({
       apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build'
+      model: configuredModel,
+      temperature: 0.1,
+      timeoutMs: RECOGNITION_TIMEOUT_MS,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: RECOGNITION_PROMPT
+            },
+            {
+              type: 'image_url',
+              image_url: {
+                url: dataUrl
+              }
+            }
+          ]
         }
-      }
+      ]
     });
 
-    // Strip data:image/...;base64, prefix if present
-    const cleanBase64 = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
-
-    const response = await runRecognitionWithFallback(ai, safeMimeType, cleanBase64);
-
-    const responseText = response.text || '{}';
-    try {
-      const parsed = JSON.parse(responseText);
-      return res.status(200).json(parsed);
-    } catch {
-      const jsonMatch = responseText.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        try {
-          const parsed = JSON.parse(jsonMatch[0]);
-          return res.status(200).json(parsed);
-        } catch {
-          // Fall through to raw transcription fallback
-        }
-      }
-      return res.status(200).json({
-        title: 'හඳුනාගත් සිංහල ලේඛනය',
-        transcription: responseText,
-        unclearWords: []
+    if (!result.text || !result.text.trim()) {
+      return res.status(502).json({
+        error: 'UNEXPECTED_RESPONSE',
+        model: result.returnedModel,
+        message: `OpenRouter (${result.returnedModel}) returned an empty recognition response.`
       });
     }
+
+    const parsed = parseRecognitionJson(result.text);
+
+    return res.status(200).json({
+      title: parsed.title,
+      transcription: parsed.transcription,
+      unclearWords: parsed.unclearWords,
+      model: result.returnedModel
+    });
   } catch (err: unknown) {
-    console.error('Handwriting recognition API error:', err);
-    const message =
-      err instanceof Error ? err.message : 'Error occurred during handwriting recognition.';
-    return res.status(500).json({
-      error: 'RECOGNITION_ERROR',
-      message
+    const classified = classifyOpenRouterError({
+      err,
+      model: configuredModel,
+      timeoutMs: RECOGNITION_TIMEOUT_MS,
+      apiKey
+    });
+
+    // Log only non-sensitive error metadata (never API keys or user document contents)
+    console.error(
+      `Handwriting recognition error [${classified.errorCategory}] HTTP ${classified.httpStatus} (model: ${configuredModel})`
+    );
+
+    return res.status(classified.httpStatus).json({
+      error: classified.errorCategory,
+      model: configuredModel,
+      message: classified.message
     });
   }
 }

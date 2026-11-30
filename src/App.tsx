@@ -63,6 +63,7 @@ export interface GeminiTestResult {
   apiKeyConfigured: boolean;
   apiKeyValid?: boolean | null;
   googleApiReachable: boolean;
+  openRouterReachable?: boolean;
   httpStatus?: number;
   errorCategory?: string;
   model: string;
@@ -347,7 +348,7 @@ export default function App() {
   const handleSpaceAtCursor = () => handleInsertCharAtCursor(' ');
   const handleEnterAtCursor = () => handleInsertCharAtCursor('\n');
 
-  // Independent Gemini API Connection Test
+  // Independent OpenRouter / Gemini 4 Argon API Connection Test
   const handleTestGeminiConnection = async () => {
     setIsTestingGemini(true);
     setGeminiTestResult(null);
@@ -371,18 +372,21 @@ export default function App() {
         }
       }
 
+      const reachable = data.openRouterReachable ?? data.googleApiReachable ?? false;
+
       setGeminiTestResult({
         success: Boolean(data.success && response.ok),
         apiKeyConfigured: data.apiKeyConfigured ?? response.status !== 503,
         apiKeyValid: data.apiKeyValid ?? null,
-        googleApiReachable: data.googleApiReachable ?? false,
+        googleApiReachable: reachable,
+        openRouterReachable: reachable,
         httpStatus: data.httpStatus ?? response.status,
         errorCategory: data.errorCategory,
-        model: data.model || 'gemini-3.1-flash-lite',
+        model: data.model || 'google/gemini-4-argon',
         message:
           data.message ||
           (response.ok
-            ? 'Gemini API connection successful.'
+            ? 'OpenRouter connection successful.'
             : `Connection test failed with HTTP ${response.status}.`),
         durationMs: typeof data.durationMs === 'number' ? data.durationMs : elapsedMs
       });
@@ -393,8 +397,9 @@ export default function App() {
         apiKeyConfigured: false,
         apiKeyValid: null,
         googleApiReachable: false,
+        openRouterReachable: false,
         errorCategory: 'CLIENT_NETWORK_ERROR',
-        model: 'gemini-3.1-flash-lite',
+        model: 'google/gemini-4-argon',
         message:
           err instanceof Error
             ? `Failed to reach backend endpoint (/api/gemini-test): ${err.message}`
@@ -489,13 +494,30 @@ export default function App() {
       if (!response.ok) {
         if (data.error === 'MISSING_API_KEY') {
           setApiError(
-            'Gemini API යතුර සොයාගත නොහැකි විය. කරුණාකර Vercel Environment Variables (හෝ .env) තුළ GEMINI_API_KEY සකසන්න.'
+            'OpenRouter API යතුර සොයාගත නොහැකි විය. කරුණාකර Vercel Environment Variables (හෝ .env) තුළ OPENROUTER_API_KEY සකසන්න.'
+          );
+        } else if (data.error === 'INVALID_API_KEY') {
+          setApiError(
+            'OpenRouter API යතුර වලංගු නොවේ (Invalid OPENROUTER_API_KEY). කරුණාකර Vercel Environment Variables පරීක්ෂා කරන්න.'
+          );
+        } else if (data.error === 'INSUFFICIENT_CREDITS') {
+          setApiError(
+            'OpenRouter ගිණුමේ ශේෂය ප්‍රමාණවත් නොවේ (Insufficient OpenRouter credits).'
+          );
+        } else if (data.error === 'UNAVAILABLE_MODEL') {
+          setApiError(
+            data.message ||
+              'තෝරාගත් OpenRouter මාදිලිය (google/gemini-4-argon) දැනට ලබාගත නොහැක.'
+          );
+        } else if (data.error === 'RATE_LIMIT_EXCEEDED' || response.status === 429) {
+          setApiError(
+            'OpenRouter ඉල්ලීම් සීමාව ඉක්මවා ඇත. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න. (Rate limit exceeded)'
           );
         } else if (response.status === 413) {
           setApiError(
             'රූප ගොනුව ඉතා විශාලය. කරුණාකර කුඩා ප්‍රමාණයේ ඡායාරූපයක් උඩුගත කරන්න. (Image too large for server limit)'
           );
-        } else if (response.status === 504) {
+        } else if (data.error === 'REQUEST_TIMEOUT' || response.status === 504) {
           setApiError(
             'සේවාදායක කාලය ඉකුත් විය. කරුණාකර නැවත උත්සාහ කරන්න. (Server timeout)'
           );
@@ -1322,7 +1344,7 @@ export default function App() {
       </main>
       )}
 
-      {/* Separate Diagnostic Section: Gemini API Connection Test */}
+      {/* Separate Diagnostic Section: OpenRouter / Gemini 4 Argon Connection Test */}
       <section className="max-w-7xl w-full mx-auto px-4 sm:px-6 pb-6">
         <div className="bg-white rounded-xl border border-stone-200 shadow-xs p-4 sm:p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1331,9 +1353,11 @@ export default function App() {
                 <Wifi className="w-4 h-4 text-stone-700" />
               </div>
               <div>
-                <h2 className="text-sm font-bold text-stone-900">Gemini API Connection</h2>
+                <h2 className="text-sm font-bold text-stone-900">
+                  OpenRouter &amp; Gemini 4 Argon Connection
+                </h2>
                 <p className="text-xs text-stone-500">
-                  Independently verify that your server API key is valid and Google Gemini servers are reachable.
+                  Independently verify that OPENROUTER_API_KEY is valid and the configured model (google/gemini-4-argon) responds through OpenRouter.
                 </p>
               </div>
             </div>
@@ -1352,7 +1376,7 @@ export default function App() {
               ) : (
                 <>
                   <Wifi className="w-3.5 h-3.5" />
-                  <span>Test Gemini Connection</span>
+                  <span>Test OpenRouter Connection</span>
                 </>
               )}
             </button>
@@ -1377,7 +1401,7 @@ export default function App() {
 
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] opacity-90">
                     <span>
-                      <strong>Model:</strong> {geminiTestResult.model}
+                      <strong>Model Returned:</strong> {geminiTestResult.model}
                     </span>
                     <span className="inline-flex items-center gap-1">
                       <Clock className="w-3 h-3" />
@@ -1387,7 +1411,10 @@ export default function App() {
                       <strong>API Key Configured:</strong> {geminiTestResult.apiKeyConfigured ? 'Yes' : 'No'}
                     </span>
                     <span>
-                      <strong>Google API Reachable:</strong> {geminiTestResult.googleApiReachable ? 'Yes' : 'No'}
+                      <strong>OpenRouter Reachable:</strong>{' '}
+                      {(geminiTestResult.openRouterReachable ?? geminiTestResult.googleApiReachable)
+                        ? 'Yes'
+                        : 'No'}
                     </span>
                     {!geminiTestResult.success && geminiTestResult.errorCategory && (
                       <span>
