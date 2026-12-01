@@ -73,6 +73,8 @@ export interface DocumentItem {
   isUploaded?: boolean;
 }
 
+const OCR_TEMPORARILY_PAUSED = true;
+
 function isSecretDiagnosticRoute(): boolean {
   if (typeof window === 'undefined') return false;
   const pathname = window.location.pathname.replace(/\/+$/, '');
@@ -600,7 +602,7 @@ function MainWorkspace() {
 
   // Process Document with AI Recognition
   const handleProcessDocument = async () => {
-    if (!selectedFile) return;
+    if (OCR_TEMPORARILY_PAUSED || !selectedFile) return;
 
     setIsProcessing(true);
     setProcessingStatus('අත්අකුරු ලේඛනය විශ්ලේෂණය වෙමින් පවතී... (Analyzing Sinhala handwriting)');
@@ -919,6 +921,23 @@ function MainWorkspace() {
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 p-4 sm:p-5 bg-white rounded-xl border border-stone-200 shadow-xs">
             {/* Upload Area / Controls */}
             <div className="flex-1">
+              {OCR_TEMPORARILY_PAUSED && (
+                <div
+                  role="alert"
+                  className="mb-4 p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex items-start gap-3 shadow-2xs"
+                >
+                  <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="text-sm sm:text-base font-bold text-amber-950">
+                      Free Credits Used Up, contact the owner for extra free credits
+                    </p>
+                    <p className="text-xs sm:text-sm font-medium text-amber-900">
+                      නොමිලේ ලබා දුන් ණය (Credits) අවසන් වී ඇත. අමතර නොමිලේ Credits ලබා ගැනීමට හිමිකරු සම්බන්ධ කර ගන්න.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center gap-2 mb-2">
                 <Upload className="w-5 h-5 text-blue-600" />
                 <h2 className="text-sm sm:text-base font-bold text-stone-900">
@@ -935,14 +954,25 @@ function MainWorkspace() {
               {/* Drag & Drop or File Select Box */}
               {!selectedFile ? (
                 <div
-                  onDragOver={handleDragOver}
+                  onDragOver={(e) => {
+                    if (!OCR_TEMPORARILY_PAUSED) handleDragOver(e);
+                    else e.preventDefault();
+                  }}
                   onDragLeave={handleDragLeave}
-                  onDrop={handleDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-lg p-5 text-center cursor-pointer transition-all ${
-                    isDragOver
-                      ? 'border-blue-500 bg-blue-50/50'
-                      : 'border-stone-300 hover:border-blue-400 hover:bg-stone-50'
+                  onDrop={(e) => {
+                    if (!OCR_TEMPORARILY_PAUSED) handleDrop(e);
+                    else e.preventDefault();
+                  }}
+                  onClick={() => {
+                    if (!OCR_TEMPORARILY_PAUSED) fileInputRef.current?.click();
+                  }}
+                  aria-disabled={OCR_TEMPORARILY_PAUSED}
+                  className={`border-2 border-dashed rounded-lg p-5 text-center transition-all ${
+                    OCR_TEMPORARILY_PAUSED
+                      ? 'border-stone-200 bg-stone-50/70 opacity-60 cursor-not-allowed'
+                      : isDragOver
+                      ? 'border-blue-500 bg-blue-50/50 cursor-pointer'
+                      : 'border-stone-300 hover:border-blue-400 hover:bg-stone-50 cursor-pointer'
                   }`}
                 >
                   <input
@@ -950,6 +980,7 @@ function MainWorkspace() {
                     id={uploadInputId}
                     type="file"
                     accept="image/jpeg,image/jpg,image/png,image/webp"
+                    disabled={OCR_TEMPORARILY_PAUSED}
                     onChange={handleFileChange}
                     className="hidden"
                   />
@@ -958,7 +989,7 @@ function MainWorkspace() {
                       <ImageIcon className="w-5 h-5" />
                     </div>
                     <div>
-                      <span className="text-xs sm:text-sm font-semibold text-blue-600 hover:underline">
+                      <span className="text-xs sm:text-sm font-semibold text-blue-600">
                         ඡායාරූපය තෝරන්න (Browse Image)
                       </span>
                       <span className="text-xs text-stone-500"> හෝ මෙතැනට ඇදගෙන එන්න (or drag & drop here)</span>
@@ -994,8 +1025,8 @@ function MainWorkspace() {
                   <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
                     <button
                       onClick={handleProcessDocument}
-                      disabled={isProcessing}
-                      className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-sm disabled:opacity-50"
+                      disabled={OCR_TEMPORARILY_PAUSED || isProcessing}
+                      className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isProcessing ? (
                         <>
@@ -1012,8 +1043,8 @@ function MainWorkspace() {
 
                     <button
                       onClick={() => fileInputRef.current?.click()}
-                      disabled={isProcessing}
-                      className="px-3 py-2 rounded-lg text-xs font-medium bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 transition-colors"
+                      disabled={OCR_TEMPORARILY_PAUSED || isProcessing}
+                      className="px-3 py-2 rounded-lg text-xs font-medium bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                       title="Replace image"
                     >
                       මාරු කරන්න (Replace)
@@ -1161,8 +1192,11 @@ function MainWorkspace() {
                 <div className="flex items-center justify-center gap-3 flex-wrap">
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition-colors shadow-xs"
+                    disabled={OCR_TEMPORARILY_PAUSED}
+                    onClick={() => {
+                      if (!OCR_TEMPORARILY_PAUSED) fileInputRef.current?.click();
+                    }}
+                    className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white flex items-center gap-1.5 transition-colors shadow-xs"
                   >
                     <Upload className="w-4 h-4" />
                     <span>මුල් ලේඛනය උඩුගත කරන්න (Upload Original Document)</span>

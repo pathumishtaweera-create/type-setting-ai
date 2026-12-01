@@ -102,11 +102,21 @@ function parseRecognitionJson(responseText: string): {
   };
 }
 
+const OCR_TEMPORARILY_PAUSED = true;
+
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({
       error: 'METHOD_NOT_ALLOWED',
       message: 'Method not allowed. Use POST.'
+    });
+  }
+
+  if (OCR_TEMPORARILY_PAUSED) {
+    return res.status(503).json({
+      error: 'FREE_CREDITS_EXHAUSTED',
+      message:
+        'Free Credits Used Up, contact the owner for extra free credits (නොමිලේ ලබා දුන් Credits අවසන් වී ඇත. අමතර නොමිලේ Credits ලබා ගැනීමට හිමිකරු සම්බන්ධ කර ගන්න.)'
     });
   }
 
