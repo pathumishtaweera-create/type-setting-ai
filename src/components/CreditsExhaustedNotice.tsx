@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { AlertCircle, Mail, X } from 'lucide-react';
+import { AlertCircle, Phone, X } from 'lucide-react';
 
 interface CreditsExhaustedNoticeProps {
   onDismiss?: () => void;
 }
+
+const ADMIN_PHONE = '0720383522';
 
 export const CreditsExhaustedNotice: React.FC<CreditsExhaustedNoticeProps> = ({
   onDismiss
@@ -48,14 +50,14 @@ export const CreditsExhaustedNotice: React.FC<CreditsExhaustedNoticeProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowContactGuidance((prev) => !prev)}
+          <a
+            href={`tel:${ADMIN_PHONE}`}
+            onClick={() => setShowContactGuidance(true)}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-stone-900 hover:bg-stone-800 text-white transition-colors shadow-2xs"
           >
-            <Mail className="w-3.5 h-3.5 shrink-0" />
-            <span>අමතර Credits ලබාගැනීමට අමතන්න</span>
-          </button>
+            <Phone className="w-3.5 h-3.5 shrink-0" />
+            <span>අමතර Credits ලබාගැනීමට අමතන්න • {ADMIN_PHONE}</span>
+          </a>
         </div>
 
         {/* English Notification */}
@@ -69,27 +71,27 @@ export const CreditsExhaustedNotice: React.FC<CreditsExhaustedNoticeProps> = ({
             <p>Contact the administrator to upgrade your account or receive additional credits.</p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowContactGuidance((prev) => !prev)}
+          <a
+            href={`tel:${ADMIN_PHONE}`}
+            onClick={() => setShowContactGuidance(true)}
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 text-white transition-colors shadow-2xs"
           >
-            <Mail className="w-3.5 h-3.5 shrink-0" />
-            <span>Contact Us for More Credits</span>
-          </button>
+            <Phone className="w-3.5 h-3.5 shrink-0" />
+            <span>Contact Us for More Credits • {ADMIN_PHONE}</span>
+          </a>
         </div>
       </div>
 
       {showContactGuidance && (
         <div className="mt-3 rounded-lg border border-amber-200 bg-white px-3.5 py-2.5 text-xs text-stone-700 space-y-1">
           <p className="font-semibold text-stone-900">
-            පරිපාලක සම්බන්ධ කර ගැනීම / Contact the Administrator
+            පරිපාලක සම්බන්ධ කර ගැනීම / Contact the Administrator: {ADMIN_PHONE}
           </p>
           <p>
-            අමතර Credits හෝ ගිණුම් Upgrade පහසුකම සක්‍රිය කර ගැනීම සඳහා කරුණාකර මෙම සේවාවේ පරිපාලකවරයා (Administrator / Service Owner) අමතන්න.
+            අමතර Credits හෝ ගිණුම් Upgrade පහසුකම සක්‍රිය කර ගැනීම සඳහා කරුණාකර {ADMIN_PHONE} අංකයෙන් පරිපාලකවරයා අමතන්න.
           </p>
           <p className="text-stone-600">
-            Please reach out directly to the service administrator or owner who provided access to this application to request additional credits or an account upgrade.
+            Please call or message the administrator at {ADMIN_PHONE} to upgrade your account or receive additional credits.
           </p>
         </div>
       )}
