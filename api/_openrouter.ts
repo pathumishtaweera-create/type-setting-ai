@@ -167,14 +167,35 @@ export function classifyOpenRouterError(params: {
     };
   }
 
-  // Insufficient credits (402 or credit-related error message)
+  const isPerMinuteRateQuota =
+    lower.includes('per minute') ||
+    lower.includes('per-minute') ||
+    lower.includes('requests per min') ||
+    lower.includes('tokens per min') ||
+    lower.includes('rpm') ||
+    lower.includes('tpm');
+
+  // Insufficient credits / account usage quota exhaustion (402 or credit/quota limit exhaustion)
   if (
     httpStatus === 402 ||
     lower.includes('insufficient credits') ||
     lower.includes('more credits') ||
     lower.includes('can only afford') ||
     lower.includes('payment required') ||
-    lower.includes('out of credits')
+    lower.includes('out of credits') ||
+    lower.includes('credit limit') ||
+    lower.includes('credits exhausted') ||
+    lower.includes('credits used up') ||
+    lower.includes('spend limit') ||
+    lower.includes('spending limit') ||
+    lower.includes('key limit exceeded') ||
+    lower.includes('key usage limit') ||
+    lower.includes('usage limit') ||
+    lower.includes('insufficient_quota') ||
+    lower.includes('exceeded your current quota') ||
+    lower.includes('billing hard limit') ||
+    lower.includes('api expired') ||
+    (!isPerMinuteRateQuota && (lower.includes('quota exceeded') || lower.includes('quota exhausted')))
   ) {
     return {
       errorCategory: 'INSUFFICIENT_CREDITS',
@@ -222,7 +243,7 @@ export function classifyOpenRouterError(params: {
     };
   }
 
-  // Rate limit / quota exceeded (429)
+  // Temporary rate limit / requests-per-minute throttle (429)
   if (
     httpStatus === 429 ||
     lower.includes('rate limit') ||

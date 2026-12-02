@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { SinhalaKeyboard } from './components/SinhalaKeyboard';
 import { OfficialLetterPreview } from './components/OfficialLetterPreview';
+import { CreditsExhaustedNotice } from './components/CreditsExhaustedNotice';
 import {
   SECRET_DIAGNOSTIC_PATH,
   SecretOpenRouterDiagnostic
@@ -73,8 +74,6 @@ export interface DocumentItem {
   isUploaded?: boolean;
 }
 
-const OCR_TEMPORARILY_PAUSED = true;
-
 function isSecretDiagnosticRoute(): boolean {
   if (typeof window === 'undefined') return false;
   const pathname = window.location.pathname.replace(/\/+$/, '');
@@ -117,6 +116,7 @@ function MainWorkspace() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [processingStatus, setProcessingStatus] = useState<string>('');
   const [apiError, setApiError] = useState<string | null>(null);
+  const [isCreditsExhausted, setIsCreditsExhausted] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -339,6 +339,7 @@ function MainWorkspace() {
         sizeFormatted: `${sizeInMB} MB`
       });
       setApiError(null);
+      setIsCreditsExhausted(false);
     };
     reader.readAsDataURL(file);
   };
@@ -369,6 +370,7 @@ function MainWorkspace() {
     }
     setSelectedFile(null);
     setApiError(null);
+    setIsCreditsExhausted(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -602,11 +604,12 @@ function MainWorkspace() {
 
   // Process Document with AI Recognition
   const handleProcessDocument = async () => {
-    if (OCR_TEMPORARILY_PAUSED || !selectedFile) return;
+    if (!selectedFile) return;
 
     setIsProcessing(true);
     setProcessingStatus('අත්අකුරු ලේඛනය විශ්ලේෂණය වෙමින් පවතී... (Analyzing Sinhala handwriting)');
     setApiError(null);
+    setIsCreditsExhausted(false);
 
     try {
       const { base64, mimeType } = await optimizeImageForApi(
@@ -641,37 +644,38 @@ function MainWorkspace() {
       }
 
       if (!response.ok) {
-        if (data.error === 'MISSING_API_KEY') {
+        if (data.error === 'INSUFFICIENT_CREDITS' || response.status === 402) {
+          setIsCreditsExhausted(true);
+          setApiError(null);
+        } else if (data.error === 'NETWORK_ERROR') {
           setApiError(
-            'OpenRouter API යතුර සොයාගත නොහැකි විය. කරුණාකර Vercel Environment Variables (හෝ .env) තුළ OPENROUTER_API_KEY සකසන්න.'
-          );
-        } else if (data.error === 'INVALID_API_KEY') {
-          setApiError(
-            'OpenRouter API යතුර වලංගු නොවේ (Invalid OPENROUTER_API_KEY). කරුණාකර Vercel Environment Variables පරීක්ෂා කරන්න.'
-          );
-        } else if (data.error === 'INSUFFICIENT_CREDITS') {
-          setApiError(
-            'OpenRouter ගිණුමේ ශේෂය ප්‍රමාණවත් නොවේ (Insufficient OpenRouter credits).'
-          );
-        } else if (data.error === 'UNAVAILABLE_MODEL') {
-          setApiError(
-            data.message ||
-              'තෝරාගත් OpenRouter මාදිලිය (google/gemini-4-argon) දැනට ලබාගත නොහැක.'
+            'ජාල සම්බන්ධතා දෝෂයකි. කරුණාකර ඔබගේ අන්තර්ජාල සම්බන්ධතාව පරීක්ෂා කර නැවත උත්සාහ කරන්න. (Network connection error. Please check your connection and try again.)'
           );
         } else if (data.error === 'RATE_LIMIT_EXCEEDED' || response.status === 429) {
           setApiError(
-            'OpenRouter ඉල්ලීම් සීමාව ඉක්මවා ඇත. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න. (Rate limit exceeded)'
+            'සේවාව දැනට කාර්යබහුලයි. කරුණාකර මොහොතකින් නැවත උත්සාහ කරන්න. (The service is currently busy. Please wait a moment and try again.)'
           );
         } else if (response.status === 413) {
           setApiError(
-            'රූප ගොනුව ඉතා විශාලය. කරුණාකර කුඩා ප්‍රමාණයේ ඡායාරූපයක් උඩුගත කරන්න. (Image too large for server limit)'
+            'රූප ගොනුව ඉතා විශාලය. කරුණාකර කුඩා ප්‍රමාණයේ ඡායාරූපයක් උඩුගත කරන්න. (Image too large. Please upload a smaller image.)'
           );
         } else if (data.error === 'REQUEST_TIMEOUT' || response.status === 504) {
           setApiError(
-            'සේවාදායක කාලය ඉකුත් විය. කරුණාකර නැවත උත්සාහ කරන්න. (Server timeout)'
+            'සැකසුම් කාලය ඉකුත් විය. කරුණාකර නැවත උත්සාහ කරන්න. (The request timed out. Please try again.)'
+          );
+        } else if (
+          data.error === 'INVALID_JSON' ||
+          data.error === 'INVALID_REQUEST' ||
+          data.error === 'MISSING_IMAGE' ||
+          response.status === 400
+        ) {
+          setApiError(
+            'වලංගු රූප ගොනුවක් උඩුගත කර නැවත උත්සාහ කරන්න. (Please upload a valid document image and try again.)'
           );
         } else {
-          setApiError(data.message || `හඳුනාගැනීමේ දෝෂයක් සිදු විය (HTTP ${response.status}).`);
+          setApiError(
+            'ලේඛන හඳුනාගැනීමේ සේවාව තාවකාලිකව ලබාගත නොහැක. කරුණාකර මඳ වේලාවකින් නැවත උත්සාහ කරන්න. (The document recognition service is temporarily unavailable. Please try again later.)'
+          );
         }
         setIsProcessing(false);
         return;
@@ -699,7 +703,9 @@ function MainWorkspace() {
       setProcessingStatus('');
     } catch (err: any) {
       console.error('Error during recognition:', err);
-      setApiError('සේවාදායකය හා සම්බන්ධ වීමට නොහැකි විය. (Connection to server failed)');
+      setApiError(
+        'සේවාදායකය හා සම්බන්ධ වීමට නොහැකි විය. කරුණාකර අන්තර්ජාල සම්බන්ධතාව පරීක්ෂා කර නැවත උත්සාහ කරන්න. (Connection to server failed. Please check your network and try again.)'
+      );
       setIsProcessing(false);
     }
   };
@@ -921,23 +927,6 @@ function MainWorkspace() {
           <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 p-4 sm:p-5 bg-white rounded-xl border border-stone-200 shadow-xs">
             {/* Upload Area / Controls */}
             <div className="flex-1">
-              {OCR_TEMPORARILY_PAUSED && (
-                <div
-                  role="alert"
-                  className="mb-4 p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex items-start gap-3 shadow-2xs"
-                >
-                  <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-                  <div className="space-y-1">
-                    <p className="text-sm sm:text-base font-bold text-amber-950">
-                      Free Credits Used Up, contact the owner for extra free credits
-                    </p>
-                    <p className="text-xs sm:text-sm font-medium text-amber-900">
-                      නොමිලේ ලබා දුන් ණය (Credits) අවසන් වී ඇත. අමතර නොමිලේ Credits ලබා ගැනීමට හිමිකරු සම්බන්ධ කර ගන්න.
-                    </p>
-                  </div>
-                </div>
-              )}
-
               <div className="flex items-center gap-2 mb-2">
                 <Upload className="w-5 h-5 text-blue-600" />
                 <h2 className="text-sm sm:text-base font-bold text-stone-900">
@@ -954,25 +943,14 @@ function MainWorkspace() {
               {/* Drag & Drop or File Select Box */}
               {!selectedFile ? (
                 <div
-                  onDragOver={(e) => {
-                    if (!OCR_TEMPORARILY_PAUSED) handleDragOver(e);
-                    else e.preventDefault();
-                  }}
+                  onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
-                  onDrop={(e) => {
-                    if (!OCR_TEMPORARILY_PAUSED) handleDrop(e);
-                    else e.preventDefault();
-                  }}
-                  onClick={() => {
-                    if (!OCR_TEMPORARILY_PAUSED) fileInputRef.current?.click();
-                  }}
-                  aria-disabled={OCR_TEMPORARILY_PAUSED}
-                  className={`border-2 border-dashed rounded-lg p-5 text-center transition-all ${
-                    OCR_TEMPORARILY_PAUSED
-                      ? 'border-stone-200 bg-stone-50/70 opacity-60 cursor-not-allowed'
-                      : isDragOver
-                      ? 'border-blue-500 bg-blue-50/50 cursor-pointer'
-                      : 'border-stone-300 hover:border-blue-400 hover:bg-stone-50 cursor-pointer'
+                  onDrop={handleDrop}
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`border-2 border-dashed rounded-lg p-5 text-center cursor-pointer transition-all ${
+                    isDragOver
+                      ? 'border-blue-500 bg-blue-50/50'
+                      : 'border-stone-300 hover:border-blue-400 hover:bg-stone-50'
                   }`}
                 >
                   <input
@@ -980,7 +958,6 @@ function MainWorkspace() {
                     id={uploadInputId}
                     type="file"
                     accept="image/jpeg,image/jpg,image/png,image/webp"
-                    disabled={OCR_TEMPORARILY_PAUSED}
                     onChange={handleFileChange}
                     className="hidden"
                   />
@@ -989,7 +966,7 @@ function MainWorkspace() {
                       <ImageIcon className="w-5 h-5" />
                     </div>
                     <div>
-                      <span className="text-xs sm:text-sm font-semibold text-blue-600">
+                      <span className="text-xs sm:text-sm font-semibold text-blue-600 hover:underline">
                         ඡායාරූපය තෝරන්න (Browse Image)
                       </span>
                       <span className="text-xs text-stone-500"> හෝ මෙතැනට ඇදගෙන එන්න (or drag & drop here)</span>
@@ -1025,8 +1002,8 @@ function MainWorkspace() {
                   <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
                     <button
                       onClick={handleProcessDocument}
-                      disabled={OCR_TEMPORARILY_PAUSED || isProcessing}
-                      className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={isProcessing}
+                      className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-sm disabled:opacity-50"
                     >
                       {isProcessing ? (
                         <>
@@ -1043,8 +1020,8 @@ function MainWorkspace() {
 
                     <button
                       onClick={() => fileInputRef.current?.click()}
-                      disabled={OCR_TEMPORARILY_PAUSED || isProcessing}
-                      className="px-3 py-2 rounded-lg text-xs font-medium bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={isProcessing}
+                      className="px-3 py-2 rounded-lg text-xs font-medium bg-white hover:bg-stone-100 text-stone-700 border border-stone-300 transition-colors"
                       title="Replace image"
                     >
                       මාරු කරන්න (Replace)
@@ -1063,7 +1040,7 @@ function MainWorkspace() {
                 </div>
               )}
 
-              {/* Status or Error Notifications */}
+              {/* Status, Upgrade Notification, or Error Notifications */}
               {isProcessing && (
                 <div className="mt-2.5 flex items-center gap-2 text-xs text-blue-700 bg-blue-50 p-2.5 rounded-lg border border-blue-200">
                   <RefreshCw className="w-4 h-4 animate-spin text-blue-600" />
@@ -1071,7 +1048,11 @@ function MainWorkspace() {
                 </div>
               )}
 
-              {apiError && (
+              {isCreditsExhausted && (
+                <CreditsExhaustedNotice onDismiss={() => setIsCreditsExhausted(false)} />
+              )}
+
+              {!isCreditsExhausted && apiError && (
                 <div className="mt-2.5 flex items-start gap-2 text-xs text-amber-800 bg-amber-50 p-2.5 rounded-lg border border-amber-200">
                   <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <div className="flex-1">
@@ -1192,11 +1173,8 @@ function MainWorkspace() {
                 <div className="flex items-center justify-center gap-3 flex-wrap">
                   <button
                     type="button"
-                    disabled={OCR_TEMPORARILY_PAUSED}
-                    onClick={() => {
-                      if (!OCR_TEMPORARILY_PAUSED) fileInputRef.current?.click();
-                    }}
-                    className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed text-white flex items-center gap-1.5 transition-colors shadow-xs"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-4 py-2.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition-colors shadow-xs"
                   >
                     <Upload className="w-4 h-4" />
                     <span>මුල් ලේඛනය උඩුගත කරන්න (Upload Original Document)</span>

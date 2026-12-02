@@ -102,21 +102,11 @@ function parseRecognitionJson(responseText: string): {
   };
 }
 
-const OCR_TEMPORARILY_PAUSED = true;
-
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== 'POST') {
     return res.status(405).json({
       error: 'METHOD_NOT_ALLOWED',
       message: 'Method not allowed. Use POST.'
-    });
-  }
-
-  if (OCR_TEMPORARILY_PAUSED) {
-    return res.status(503).json({
-      error: 'FREE_CREDITS_EXHAUSTED',
-      message:
-        'Free Credits Used Up, contact the owner for extra free credits (නොමිලේ ලබා දුන් Credits අවසන් වී ඇත. අමතර නොමිලේ Credits ලබා ගැනීමට හිමිකරු සම්බන්ධ කර ගන්න.)'
     });
   }
 
@@ -156,11 +146,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     if (!apiKey) {
+      console.error(
+        `Handwriting recognition error [MISSING_API_KEY] HTTP 503 (model: ${configuredModel}): OPENROUTER_API_KEY is missing.`
+      );
       return res.status(503).json({
-        error: 'MISSING_API_KEY',
-        model: configuredModel,
-        message:
-          'OpenRouter API key is not configured. Please add OPENROUTER_API_KEY in Vercel Environment Variables (or local .env).'
+        error: 'SERVICE_UNAVAILABLE',
+        message: 'Document recognition service is temporarily unavailable. Please try again later.'
       });
     }
 
@@ -207,10 +198,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     });
 
     if (!result.text || !result.text.trim()) {
+      console.error(
+        `Handwriting recognition error [UNEXPECTED_RESPONSE] HTTP 502 (model: ${result.returnedModel}): Empty recognition response.`
+      );
       return res.status(502).json({
         error: 'UNEXPECTED_RESPONSE',
-        model: result.returnedModel,
-        message: `OpenRouter (${result.returnedModel}) returned an empty recognition response.`
+        message: 'Unable to read the uploaded document clearly. Please try again.'
       });
     }
 
@@ -230,15 +223,29 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       apiKey
     });
 
-    // Log only non-sensitive error metadata (never API keys or user document contents)
+    // Preserve detailed sanitized server logs for administrator troubleshooting (never API keys or document contents)
     console.error(
-      `Handwriting recognition error [${classified.errorCategory}] HTTP ${classified.httpStatus} (model: ${configuredModel})`
+      `Handwriting recognition error [${classified.errorCategory}] HTTP ${classified.httpStatus} (model: ${configuredModel}): ${classified.message}`
     );
+
+    const customerSafeMessage = (() => {
+      switch (classified.errorCategory) {
+        case 'INSUFFICIENT_CREDITS':
+          return 'Usage limit reached. Please contact the administrator for additional credits.';
+        case 'NETWORK_ERROR':
+          return 'Unable to reach the recognition service. Please check your internet connection and try again.';
+        case 'REQUEST_TIMEOUT':
+          return 'The document took too long to process. Please try again.';
+        case 'RATE_LIMIT_EXCEEDED':
+          return 'The recognition service is currently busy. Please wait a moment and try again.';
+        default:
+          return 'The document recognition service is temporarily unavailable. Please try again later.';
+      }
+    })();
 
     return res.status(classified.httpStatus).json({
       error: classified.errorCategory,
-      model: configuredModel,
-      message: classified.message
+      message: customerSafeMessage
     });
   }
 }
